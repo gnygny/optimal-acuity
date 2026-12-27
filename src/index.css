@@ -23,11 +23,23 @@
     --plasma-c4: #D7E5DE;
     --plasma-opacity: 0.45;
     --plasma-duration: 26s;
+    --app-canvas-bg: rgba(246, 245, 241, 1);
+    --app-header-bg: rgba(246, 245, 241, 0.82);
+    --app-sidebar-bg: rgba(239, 236, 230, 0.82);
+    --app-card-bg: rgba(255, 255, 255, 0.82);
+    --app-surface-bg: rgba(255, 255, 255, 0.82);
+    --app-drawer-bg: rgba(255, 255, 255, 0.88);
+    --app-surface-blur: 12px;
   }
 
   html {
     font-family: var(--font-body);
     color-scheme: light;
+    background: transparent;
+  }
+
+  body {
+    background: transparent;
   }
 
   html.dark {
@@ -40,6 +52,12 @@
     --plasma-c2: #2B414D;
     --plasma-c3: #4A4331;
     --plasma-c4: #143330;
+    --app-canvas-bg: rgba(15, 16, 18, 1);
+    --app-header-bg: rgba(15, 16, 18, 0.76);
+    --app-sidebar-bg: rgba(20, 22, 25, 0.76);
+    --app-card-bg: rgba(20, 22, 25, 0.76);
+    --app-surface-bg: rgba(20, 23, 29, 0.76);
+    --app-drawer-bg: rgba(20, 22, 25, 0.88);
   }
 
   h1, h2, h3, h4 {
@@ -54,6 +72,59 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Customizable transparency & frosted glass surface helpers */
+.app-canvas-bg {
+  background-color: var(--app-canvas-bg);
+}
+
+.app-header-bg {
+  background-color: var(--app-header-bg);
+  backdrop-filter: blur(var(--app-surface-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--app-surface-blur, 0px));
+}
+
+.app-sidebar-bg {
+  background-color: var(--app-sidebar-bg);
+  backdrop-filter: blur(var(--app-surface-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--app-surface-blur, 0px));
+}
+
+.app-card-bg {
+  background-color: var(--app-card-bg);
+  backdrop-filter: blur(var(--app-surface-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--app-surface-blur, 0px));
+}
+
+.app-surface-bg {
+  background-color: var(--app-surface-bg);
+  backdrop-filter: blur(var(--app-surface-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--app-surface-blur, 0px));
+}
+
+.app-drawer-bg {
+  background-color: var(--app-drawer-bg);
+  backdrop-filter: blur(var(--app-surface-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--app-surface-blur, 0px));
+}
+
+.transparency-checker {
+  background-color: #e6e4de;
+  background-image: repeating-conic-gradient(
+    #d2cfc7 0% 25%,
+    #f1efea 0% 50%
+  );
+  background-size: 20px 20px;
+}
+
+html.dark .transparency-checker {
+  background-color: #16181c;
+  background-image: repeating-conic-gradient(
+    #252931 0% 25%,
+    #14161a 0% 50%
+  );
+  background-size: 20px 20px;
 }
 
 /* Smooth GPU-composited plasma gradient animations */

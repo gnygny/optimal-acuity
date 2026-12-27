@@ -1,7 +1,7 @@
 //! Encrypted local SQLite (SQLCipher) storage engine for optimal acuity.
 //! Uses WAL journal mode, strict parameterized queries, and FTS5 indexing.
 
-use rusqlite::{params, Connection, Result as SqlResult};
+use rusqlite::{Connection, Result as SqlResult, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

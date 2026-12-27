@@ -4,6 +4,8 @@ import {
   COLOR_THEMES,
   DEFAULT_PLASMA_SETTINGS,
   DEFAULT_THEME_ID,
+  DEFAULT_TRANSPARENCY_SETTINGS,
+  TRANSPARENCY_PRESETS,
   buildPlasmaPreviewGradient,
   buildThemeCssVars,
   contrastForeground,
@@ -11,6 +13,7 @@ import {
   getThemeById,
   hexToRgbTuple,
   sanitizePlasmaSettings,
+  sanitizeTransparencySettings,
 } from './themes';
 
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
@@ -107,4 +110,43 @@ test('buildThemeCssVars emits dark/light accents and zero opacity when plasma di
   const preview = buildPlasmaPreviewGradient(theme, true);
   assert.ok(preview.includes('radial-gradient'));
   assert.ok(preview.includes(theme.darkAccent));
+});
+
+test('sanitizeTransparencySettings clamps bounds and defaults safely', () => {
+  assert.deepEqual(sanitizeTransparencySettings(null), DEFAULT_TRANSPARENCY_SETTINGS);
+  const res = sanitizeTransparencySettings({
+    enabled: true,
+    preset: 'bogus',
+    canvasOpacity: -20,
+    surfaceOpacity: 150,
+    blurPx: 99,
+    showCheckerPreview: false,
+  });
+  assert.equal(res.enabled, true);
+  assert.equal(res.preset, DEFAULT_TRANSPARENCY_SETTINGS.preset);
+  assert.equal(res.canvasOpacity, 0);
+  assert.equal(res.surfaceOpacity, 100);
+  assert.equal(res.blurPx, 28);
+  assert.equal(res.showCheckerPreview, false);
+});
+
+test('buildThemeCssVars outputs customizable transparency and glass blur vars', () => {
+  const theme = getThemeById('pine');
+  const clearVars = buildThemeCssVars(theme, true, DEFAULT_PLASMA_SETTINGS, {
+    enabled: true,
+    preset: 'clear',
+    ...TRANSPARENCY_PRESETS.clear,
+    showCheckerPreview: false,
+  });
+  assert.equal(clearVars['--app-canvas-bg'], 'rgba(15, 16, 18, 0)');
+  assert.equal(clearVars['--app-sidebar-bg'], 'rgba(20, 22, 25, 0.24)');
+  assert.equal(clearVars['--app-surface-blur'], '6px');
+
+  const opaqueVars = buildThemeCssVars(theme, false, { ...DEFAULT_PLASMA_SETTINGS, enabled: false }, {
+    ...DEFAULT_TRANSPARENCY_SETTINGS,
+    enabled: false,
+  });
+  assert.equal(opaqueVars['--app-canvas-bg'], 'rgba(246, 245, 241, 1)');
+  assert.equal(opaqueVars['--app-surface-bg'], 'rgba(255, 255, 255, 1)');
+  assert.equal(opaqueVars['--app-surface-blur'], '0px');
 });

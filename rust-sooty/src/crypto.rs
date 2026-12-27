@@ -4,8 +4,8 @@
 //! and zeroizing all sensitive key material on drop.
 
 use aes_gcm::{
-    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
 };
 use argon2::{Algorithm, Argon2, Params, Version};
 use rand::RngCore;
@@ -42,8 +42,8 @@ impl MasterKey {
         if passphrase.chars().count() < 12 {
             return Err(CryptoError::WeakPassphrase);
         }
-        let params = Params::new(65_536, 3, 4, Some(32))
-            .map_err(|e| CryptoError::Kdf(e.to_string()))?;
+        let params =
+            Params::new(65_536, 3, 4, Some(32)).map_err(|e| CryptoError::Kdf(e.to_string()))?;
         let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
         let mut out = [0u8; 32];
         argon2

@@ -4,13 +4,17 @@ import {
   COLOR_THEMES,
   DEFAULT_PLASMA_SETTINGS,
   DEFAULT_THEME_ID,
+  DEFAULT_TRANSPARENCY_SETTINGS,
   THEME_FAMILY_LABELS,
+  TRANSPARENCY_PRESETS,
   buildPlasmaPreviewGradient,
   filterThemes,
   getThemeById,
   type PlasmaSettings,
   type PlasmaStyle,
   type ThemeFamily,
+  type TransparencyPreset,
+  type TransparencySettings,
 } from '../utils/themes';
 import type { LocaleCode } from '../types';
 
@@ -18,11 +22,13 @@ interface ThemePanelProps {
   themeId: string;
   darkMode: boolean;
   plasma: PlasmaSettings;
+  transparency: TransparencySettings;
   locale: LocaleCode;
   compact?: boolean;
   onSelectTheme: (id: string) => void;
   onToggleDarkMode: () => void;
   onUpdatePlasma: (patch: Partial<PlasmaSettings>) => void;
+  onUpdateTransparency: (patch: Partial<TransparencySettings>) => void;
   onResetAppearance: () => void;
   onClose?: () => void;
 }
@@ -33,16 +39,24 @@ const PLASMA_STYLES: { id: PlasmaStyle; fr: string; en: string }[] = [
   { id: 'drift', fr: 'Dérive', en: 'Drift' },
   { id: 'prism', fr: 'Prisme', en: 'Prism' },
 ];
+const TRANSPARENCY_MODES: { id: TransparencyPreset; fr: string; en: string }[] = [
+  { id: 'solid', fr: 'Solide', en: 'Solid' },
+  { id: 'frosted', fr: 'Verre', en: 'Frosted' },
+  { id: 'crystal', fr: 'Cristal', en: 'Crystal' },
+  { id: 'clear', fr: 'Clair', en: 'Clear' },
+];
 
 export const ThemePanel: React.FC<ThemePanelProps> = ({
   themeId,
   darkMode,
   plasma,
+  transparency,
   locale,
   compact = false,
   onSelectTheme,
   onToggleDarkMode,
   onUpdatePlasma,
+  onUpdateTransparency,
   onResetAppearance,
   onClose,
 }) => {
@@ -62,13 +76,26 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({
     onSelectTheme(pick.id);
   };
 
+  const applyTransparencyPreset = (preset: TransparencyPreset) => {
+    const vals = TRANSPARENCY_PRESETS[preset];
+    onUpdateTransparency({
+      enabled: preset !== 'solid',
+      preset,
+      ...vals,
+    });
+  };
+
   const isDefault =
     themeId === DEFAULT_THEME_ID &&
     plasma.enabled === DEFAULT_PLASMA_SETTINGS.enabled &&
     plasma.style === DEFAULT_PLASMA_SETTINGS.style &&
     plasma.intensity === DEFAULT_PLASMA_SETTINGS.intensity &&
     plasma.speed === DEFAULT_PLASMA_SETTINGS.speed &&
-    plasma.paused === DEFAULT_PLASMA_SETTINGS.paused;
+    plasma.paused === DEFAULT_PLASMA_SETTINGS.paused &&
+    transparency.enabled === DEFAULT_TRANSPARENCY_SETTINGS.enabled &&
+    transparency.canvasOpacity === DEFAULT_TRANSPARENCY_SETTINGS.canvasOpacity &&
+    transparency.surfaceOpacity === DEFAULT_TRANSPARENCY_SETTINGS.surfaceOpacity &&
+    transparency.blurPx === DEFAULT_TRANSPARENCY_SETTINGS.blurPx;
 
   return (
     <div className={compact ? 'flex h-full flex-col' : 'space-y-5'}>
@@ -175,7 +202,7 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({
                 className="inline-flex items-center gap-1 rounded-md border border-[#E4E0D7] px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-45 dark:border-[#262930] dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
                 {plasma.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                <span>{plasma.paused ? (isFr ? 'Lire' : 'Play') : (isFr ? 'Pause' : 'Pause')}</span>
+                <span>{plasma.paused ? (isFr ? 'Lire' : 'Play') : 'Pause'}</span>
               </button>
               {!isDefault && (
                 <button
@@ -218,7 +245,7 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({
             </div>
           </div>
 
-          {/* Sliders */}
+          {/* Plasma Sliders */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1">
               <span className="flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-400">
@@ -259,6 +286,144 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({
                 className="w-full accent-accent disabled:opacity-45"
               />
             </label>
+          </div>
+        </section>
+
+        {/* Customizable Transparent Background Controls */}
+        <section
+          aria-label={isFr ? 'Réglages de transparence' : 'Background transparency controls'}
+          className="space-y-3.5 border-b border-[#E4E0D7] pb-5 dark:border-[#262930]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200">
+              <input
+                type="checkbox"
+                checked={transparency.enabled}
+                onChange={(e) =>
+                  onUpdateTransparency({
+                    enabled: e.target.checked,
+                    preset: e.target.checked
+                      ? transparency.preset === 'solid'
+                        ? 'frosted'
+                        : transparency.preset
+                      : 'solid',
+                  })
+                }
+                className="h-4 w-4 rounded accent-accent"
+              />
+              <span>{isFr ? 'Fond transparent personnalisable' : 'Transparent background'}</span>
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              <input
+                type="checkbox"
+                disabled={!transparency.enabled}
+                checked={transparency.showCheckerPreview}
+                onChange={(e) => onUpdateTransparency({ showCheckerPreview: e.target.checked })}
+                className="h-3.5 w-3.5 rounded accent-accent disabled:opacity-45"
+              />
+              <span>{isFr ? 'Aperçu damier' : 'Grid preview'}</span>
+            </label>
+          </div>
+
+          {/* Preset selector */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              {isFr ? 'Préréglage' : 'Preset'}
+            </span>
+            <div className="inline-flex rounded-md border border-[#E4E0D7] bg-zinc-100/80 p-0.5 dark:border-[#262930] dark:bg-zinc-900/80">
+              {TRANSPARENCY_MODES.map((m) => {
+                const active =
+                  (m.id === 'solid' && !transparency.enabled) ||
+                  (transparency.enabled && transparency.preset === m.id);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => applyTransparencyPreset(m.id)}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-accent text-accent-fg shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {isFr ? m.fr : m.en}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Sliders */}
+          <div className="space-y-2.5">
+            <label className="block space-y-1">
+              <span className="flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-400">
+                <span>{isFr ? 'Opacité du fond' : 'Canvas opacity'}</span>
+                <span className="font-mono text-[11px] tabular-nums text-zinc-900 dark:text-zinc-100">
+                  {transparency.enabled ? `${transparency.canvasOpacity}%` : '100%'}
+                </span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={2}
+                disabled={!transparency.enabled}
+                aria-label={isFr ? 'Opacité du fond' : 'Canvas opacity'}
+                value={transparency.canvasOpacity}
+                onChange={(e) =>
+                  onUpdateTransparency({ canvasOpacity: Number(e.target.value) })
+                }
+                className="w-full accent-accent disabled:opacity-45"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-400">
+                  <span>{isFr ? 'Opacité panneaux' : 'Surface opacity'}</span>
+                  <span className="font-mono text-[11px] tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {transparency.enabled ? `${transparency.surfaceOpacity}%` : '100%'}
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={2}
+                  disabled={!transparency.enabled}
+                  aria-label={isFr ? 'Opacité des panneaux' : 'Surface opacity'}
+                  value={transparency.surfaceOpacity}
+                  onChange={(e) =>
+                    onUpdateTransparency({ surfaceOpacity: Number(e.target.value) })
+                  }
+                  className="w-full accent-accent disabled:opacity-45"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-400">
+                  <span>{isFr ? 'Flou (verre)' : 'Glass blur'}</span>
+                  <span className="font-mono text-[11px] tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {transparency.enabled ? `${transparency.blurPx} px` : '0 px'}
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={28}
+                  step={1}
+                  disabled={!transparency.enabled}
+                  aria-label={isFr ? 'Flou d’arrière-plan' : 'Backdrop blur'}
+                  value={transparency.blurPx}
+                  onChange={(e) =>
+                    onUpdateTransparency({ blurPx: Number(e.target.value) })
+                  }
+                  className="w-full accent-accent disabled:opacity-45"
+                />
+              </label>
+            </div>
           </div>
         </section>
 

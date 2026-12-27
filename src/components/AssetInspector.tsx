@@ -345,7 +345,7 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
   return (
     <aside
       aria-label={`Inspector for ${asset.name}`}
-      className="animate-sooty-drawer fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-[#E4E0D7]/80 bg-white/88 backdrop-blur-xl shadow-2xl shadow-black/5 dark:border-[#262930]/80 dark:bg-[#141619]/84 dark:shadow-black/40"
+      className="animate-sooty-drawer app-drawer-bg fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-[#E4E0D7]/80 shadow-2xl shadow-black/5 dark:border-[#262930]/80 dark:shadow-black/40"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">

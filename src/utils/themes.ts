@@ -27,6 +27,27 @@ export interface PlasmaSettings {
   paused: boolean;
 }
 
+export type TransparencyPreset = 'solid' | 'frosted' | 'crystal' | 'clear';
+
+export interface TransparencySettings {
+  enabled: boolean;
+  preset: TransparencyPreset;
+  canvasOpacity: number; // 0..100 (root background alpha)
+  surfaceOpacity: number; // 0..100 (sidebar, header, cards, panels alpha)
+  blurPx: number; // 0..28 backdrop blur
+  showCheckerPreview: boolean; // show subtle checkerboard behind transparent canvas
+}
+
+export const TRANSPARENCY_PRESETS: Record<
+  TransparencyPreset,
+  Pick<TransparencySettings, 'canvasOpacity' | 'surfaceOpacity' | 'blurPx'>
+> = {
+  solid: { canvasOpacity: 100, surfaceOpacity: 100, blurPx: 0 },
+  frosted: { canvasOpacity: 86, surfaceOpacity: 74, blurPx: 14 },
+  crystal: { canvasOpacity: 44, surfaceOpacity: 50, blurPx: 10 },
+  clear: { canvasOpacity: 0, surfaceOpacity: 24, blurPx: 6 },
+};
+
 export const DEFAULT_THEME_ID = 'pine';
 
 export const DEFAULT_PLASMA_SETTINGS: PlasmaSettings = {
@@ -35,6 +56,15 @@ export const DEFAULT_PLASMA_SETTINGS: PlasmaSettings = {
   intensity: 58,
   speed: 1,
   paused: false,
+};
+
+export const DEFAULT_TRANSPARENCY_SETTINGS: TransparencySettings = {
+  enabled: false,
+  preset: 'frosted',
+  canvasOpacity: 86,
+  surfaceOpacity: 74,
+  blurPx: 14,
+  showCheckerPreview: true,
 };
 
 export const THEME_FAMILY_LABELS: Record<ThemeFamily | 'all', { fr: string; en: string }> = {
@@ -577,10 +607,41 @@ export function sanitizePlasmaSettings(raw: unknown): PlasmaSettings {
   };
 }
 
+export function sanitizeTransparencySettings(raw: unknown): TransparencySettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_TRANSPARENCY_SETTINGS };
+  const obj = raw as Partial<TransparencySettings>;
+  const validPresets: TransparencyPreset[] = ['solid', 'frosted', 'crystal', 'clear'];
+  const preset =
+    obj.preset && validPresets.includes(obj.preset)
+      ? obj.preset
+      : DEFAULT_TRANSPARENCY_SETTINGS.preset;
+  const clampPct = (val: unknown, fallback: number) =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.max(0, Math.min(100, Math.round(val)))
+      : fallback;
+  const blurPx =
+    typeof obj.blurPx === 'number' && Number.isFinite(obj.blurPx)
+      ? Math.max(0, Math.min(28, Math.round(obj.blurPx)))
+      : DEFAULT_TRANSPARENCY_SETTINGS.blurPx;
+  return {
+    enabled:
+      typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_TRANSPARENCY_SETTINGS.enabled,
+    preset,
+    canvasOpacity: clampPct(obj.canvasOpacity, DEFAULT_TRANSPARENCY_SETTINGS.canvasOpacity),
+    surfaceOpacity: clampPct(obj.surfaceOpacity, DEFAULT_TRANSPARENCY_SETTINGS.surfaceOpacity),
+    blurPx,
+    showCheckerPreview:
+      typeof obj.showCheckerPreview === 'boolean'
+        ? obj.showCheckerPreview
+        : DEFAULT_TRANSPARENCY_SETTINGS.showCheckerPreview,
+  };
+}
+
 export function buildThemeCssVars(
   theme: ColorThemeDefinition,
   darkMode: boolean,
-  plasma: PlasmaSettings
+  plasma: PlasmaSettings,
+  transparency: TransparencySettings = DEFAULT_TRANSPARENCY_SETTINGS
 ): Record<string, string> {
   const accent = darkMode ? theme.darkAccent : theme.lightAccent;
   const accentHover = darkMode ? theme.darkAccentHover : theme.lightAccentHover;
@@ -593,6 +654,30 @@ export function buildThemeCssVars(
   const opacity = plasma.enabled ? Number(((plasma.intensity / 100) * maxOpacity).toFixed(3)) : 0;
   const cycleSeconds = Number((26 / Math.max(0.3, plasma.speed)).toFixed(2));
 
+  // Surface & canvas opacity (used for customizable transparent background / frosted glass)
+  const canvasAlpha = transparency.enabled
+    ? Number((transparency.canvasOpacity / 100).toFixed(3))
+    : 1;
+  const surfaceAlpha = transparency.enabled
+    ? Number((transparency.surfaceOpacity / 100).toFixed(3))
+    : plasma.enabled
+      ? darkMode
+        ? 0.76
+        : 0.82
+      : 1;
+  const cardAlpha = transparency.enabled
+    ? Number(Math.min(1, surfaceAlpha + 0.04).toFixed(3))
+    : surfaceAlpha;
+  const drawerAlpha = transparency.enabled
+    ? Number(Math.max(surfaceAlpha, Math.min(0.92, surfaceAlpha + 0.14)).toFixed(3))
+    : 0.88;
+  const blurPx = transparency.enabled ? transparency.blurPx : plasma.enabled ? 12 : 0;
+
+  const baseRgb = darkMode ? '15, 16, 18' : '246, 245, 241';
+  const sidebarRgb = darkMode ? '20, 22, 25' : '239, 236, 230';
+  const surfaceRgb = darkMode ? '20, 22, 25' : '255, 255, 255';
+  const panelRgb = darkMode ? '20, 23, 29' : '255, 255, 255';
+
   return {
     '--theme-accent': accent,
     '--theme-accent-hover': accentHover,
@@ -604,6 +689,13 @@ export function buildThemeCssVars(
     '--plasma-c4': c4,
     '--plasma-opacity': String(opacity),
     '--plasma-duration': `${cycleSeconds}s`,
+    '--app-canvas-bg': `rgba(${baseRgb}, ${canvasAlpha})`,
+    '--app-header-bg': `rgba(${baseRgb}, ${surfaceAlpha})`,
+    '--app-sidebar-bg': `rgba(${sidebarRgb}, ${surfaceAlpha})`,
+    '--app-card-bg': `rgba(${surfaceRgb}, ${cardAlpha})`,
+    '--app-surface-bg': `rgba(${panelRgb}, ${surfaceAlpha})`,
+    '--app-drawer-bg': `rgba(${surfaceRgb}, ${drawerAlpha})`,
+    '--app-surface-blur': `${blurPx}px`,
   };
 }
 

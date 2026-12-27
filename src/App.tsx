@@ -64,10 +64,13 @@ import { ThemePanel } from './components/ThemePanel';
 import {
   DEFAULT_PLASMA_SETTINGS,
   DEFAULT_THEME_ID,
+  DEFAULT_TRANSPARENCY_SETTINGS,
   buildThemeCssVars,
   getThemeById,
   sanitizePlasmaSettings,
+  sanitizeTransparencySettings,
   type PlasmaSettings,
+  type TransparencySettings,
 } from './utils/themes';
 
 const STORAGE_KEY_STATE = 'sooty_vault_state_v1';
@@ -99,6 +102,7 @@ function loadInitialPrefs(): {
   layout: ViewLayout;
   themeId: string;
   plasma: PlasmaSettings;
+  transparency: TransparencySettings;
 } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PREFS);
@@ -110,6 +114,7 @@ function loadInitialPrefs(): {
         layout: ['grid', 'masonry', 'table'].includes(parsed.layout) ? (parsed.layout as ViewLayout) : 'masonry',
         themeId: typeof parsed.themeId === 'string' ? getThemeById(parsed.themeId).id : DEFAULT_THEME_ID,
         plasma: sanitizePlasmaSettings(parsed.plasma),
+        transparency: sanitizeTransparencySettings(parsed.transparency),
       };
     }
   } catch {
@@ -121,6 +126,7 @@ function loadInitialPrefs(): {
     layout: 'masonry',
     themeId: DEFAULT_THEME_ID,
     plasma: { ...DEFAULT_PLASMA_SETTINGS },
+    transparency: { ...DEFAULT_TRANSPARENCY_SETTINGS },
   };
 }
 
@@ -167,6 +173,7 @@ export default function App() {
   const [layout, setLayout] = useState<ViewLayout>(initialPrefs.layout);
   const [themeId, setThemeId] = useState<string>(initialPrefs.themeId);
   const [plasma, setPlasma] = useState<PlasmaSettings>(initialPrefs.plasma);
+  const [transparency, setTransparency] = useState<TransparencySettings>(initialPrefs.transparency);
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [tileSize, setTileSize] = useState<'compact' | 'normal' | 'large'>('normal');
@@ -175,9 +182,13 @@ export default function App() {
   const handleUpdatePlasma = useCallback((patch: Partial<PlasmaSettings>) => {
     setPlasma((prev) => sanitizePlasmaSettings({ ...prev, ...patch }));
   }, []);
+  const handleUpdateTransparency = useCallback((patch: Partial<TransparencySettings>) => {
+    setTransparency((prev) => sanitizeTransparencySettings({ ...prev, ...patch }));
+  }, []);
   const handleResetAppearance = useCallback(() => {
     setThemeId(DEFAULT_THEME_ID);
     setPlasma({ ...DEFAULT_PLASMA_SETTINGS });
+    setTransparency({ ...DEFAULT_TRANSPARENCY_SETTINGS });
   }, []);
 
   const [assets, setAssets] = useState<AssetItem[]>(initialState.assets);
@@ -264,19 +275,19 @@ export default function App() {
     if (darkMode) root.classList.add('dark');
     else root.classList.remove('dark');
     root.setAttribute('data-theme', activeTheme.id);
-    const vars = buildThemeCssVars(activeTheme, darkMode, plasma);
+    const vars = buildThemeCssVars(activeTheme, darkMode, plasma, transparency);
     for (const [key, value] of Object.entries(vars)) {
       root.style.setProperty(key, value);
     }
     try {
       localStorage.setItem(
         STORAGE_KEY_PREFS,
-        JSON.stringify({ darkMode, locale, layout, themeId: activeTheme.id, plasma })
+        JSON.stringify({ darkMode, locale, layout, themeId: activeTheme.id, plasma, transparency })
       );
     } catch {
       // ignore
     }
-  }, [darkMode, locale, layout, activeTheme, plasma]);
+  }, [darkMode, locale, layout, activeTheme, plasma, transparency]);
 
   // Persist plaintext only when unlocked and no active sealed lock screen is engaged
   useEffect(() => {
@@ -677,9 +688,17 @@ export default function App() {
   // Zero-knowledge Lock Screen
   if (isLocked) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center bg-[#F6F5F1] p-6 text-zinc-900 dark:bg-[#0E1014] dark:text-zinc-100">
+      <div className="relative flex min-h-screen items-center justify-center p-6 text-zinc-900 dark:text-zinc-100">
+        {transparency.enabled && transparency.showCheckerPreview && (
+          <div
+            data-testid="transparency-checker"
+            aria-hidden="true"
+            className="transparency-checker pointer-events-none fixed inset-0 z-0"
+          />
+        )}
+        <div aria-hidden="true" className="app-canvas-bg pointer-events-none fixed inset-0 z-0" />
         <PlasmaBackground settings={plasma} />
-        <div className="relative z-10 w-full max-w-md space-y-6 rounded-xl border border-zinc-200/80 bg-white/85 p-8 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-[#14171D]/82">
+        <div className="app-drawer-bg relative z-10 w-full max-w-md space-y-6 rounded-xl border border-zinc-200/80 p-8 dark:border-zinc-800/80">
           <div className="space-y-2 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/12 text-accent">
               <Lock className="h-5 w-5" />
@@ -971,24 +990,30 @@ export default function App() {
 
   return (
     <div
-      className="relative flex min-h-screen bg-[#F6F5F1] text-[#1C1B18] dark:bg-[#0F1012] dark:text-[#F4F4F5]"
+      className="relative flex min-h-screen text-[#1C1B18] dark:text-[#F4F4F5]"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
         void handleImportFiles(e.dataTransfer.files);
       }}
     >
+      {/* Optional Checkerboard Preview for Transparency */}
+      {transparency.enabled && transparency.showCheckerPreview && (
+        <div
+          data-testid="transparency-checker"
+          aria-hidden="true"
+          className="transparency-checker pointer-events-none fixed inset-0 z-0"
+        />
+      )}
+
+      {/* Customizable Canvas Background Tint */}
+      <div aria-hidden="true" className="app-canvas-bg pointer-events-none fixed inset-0 z-0" />
+
       {/* Animated Plasma Gradient Backdrop */}
       <PlasmaBackground settings={plasma} />
 
       {/* Desktop Sidebar */}
-      <aside
-        className={`relative z-20 hidden w-64 shrink-0 border-r border-[#E4E0D7]/80 lg:sticky lg:top-0 lg:block lg:h-screen dark:border-[#262930]/80 ${
-          plasma.enabled
-            ? 'bg-[#EFECE6]/72 backdrop-blur-xl dark:bg-[#141619]/68'
-            : 'bg-[#EFECE6] dark:bg-[#141619]'
-        }`}
-      >
+      <aside className="app-sidebar-bg relative z-20 hidden w-64 shrink-0 border-r border-[#E4E0D7]/80 lg:sticky lg:top-0 lg:block lg:h-screen dark:border-[#262930]/80">
         {sidebarContent}
       </aside>
 
@@ -999,7 +1024,7 @@ export default function App() {
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-68 max-w-[82vw] border-r border-[#E4E0D7] bg-[#EFECE6]/92 backdrop-blur-xl dark:border-[#262930] dark:bg-[#141619]/92">
+          <aside className="app-sidebar-bg relative z-10 w-68 max-w-[82vw] border-r border-[#E4E0D7] dark:border-[#262930]">
             {sidebarContent}
           </aside>
         </div>
@@ -1008,13 +1033,7 @@ export default function App() {
       {/* Main Column */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         {/* Top Bar (compact, single-row, <=15% mobile height) */}
-        <header
-          className={`sticky top-0 z-30 flex items-center gap-3 border-b border-[#E4E0D7]/80 px-4 py-3 backdrop-blur-md lg:px-6 dark:border-[#262930]/80 ${
-            plasma.enabled
-              ? 'bg-[#F6F5F1]/72 dark:bg-[#0F1012]/66'
-              : 'bg-[#F6F5F1]/95 dark:bg-[#0F1012]/95'
-          }`}
-        >
+        <header className="app-header-bg sticky top-0 z-30 flex items-center gap-3 border-b border-[#E4E0D7]/80 px-4 py-3 lg:px-6 dark:border-[#262930]/80">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
@@ -1240,7 +1259,7 @@ export default function App() {
 
               {/* Color Spectrum & Coverage Filter Bar */}
               {showColorBar && (
-                <div className="flex flex-wrap items-center gap-4 rounded-lg border border-zinc-200/80 bg-white/85 px-4 py-3 text-xs backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#14171D]/80">
+                <div className="app-surface-bg flex flex-wrap items-center gap-4 rounded-lg border border-zinc-200/80 px-4 py-3 text-xs dark:border-zinc-800/80">
                   <div className="flex items-center gap-1.5">
                     {COLOR_PRESETS.map((hex) => (
                       <button
@@ -1281,7 +1300,7 @@ export default function App() {
 
               {/* Asset Content */}
               {filteredAssets.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-zinc-200/80 bg-white/82 px-6 py-20 text-center backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+                <div className="app-card-bg flex flex-col items-center justify-center rounded-xl border border-zinc-200/80 px-6 py-20 text-center dark:border-zinc-800/80">
                   <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                     {t.noResultsTitle}
                   </h2>
@@ -1302,7 +1321,7 @@ export default function App() {
                   </button>
                 </div>
               ) : layout === 'table' ? (
-                <div className="overflow-x-auto rounded-lg border border-zinc-200/80 bg-white/84 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+                <div className="app-card-bg overflow-x-auto rounded-lg border border-zinc-200/80 dark:border-zinc-800/80">
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-zinc-200/80 bg-zinc-50/70 text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-900/50 dark:text-zinc-400">
                       <tr>
@@ -1380,11 +1399,7 @@ export default function App() {
                       <div
                         key={asset.id}
                         style={{ animationDelay: `${Math.min(idx, 10) * 32}ms` }}
-                        className={`animate-sooty-card group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.05] dark:hover:shadow-black/35 ${
-                          plasma.enabled
-                            ? 'bg-white/82 backdrop-blur-md dark:bg-[#141619]/76'
-                            : 'bg-white dark:bg-[#141619]'
-                        } ${
+                        className={`animate-sooty-card app-card-bg group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.05] dark:hover:shadow-black/35 ${
                           isSelected
                             ? 'border-accent ring-1 ring-accent'
                             : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
@@ -1507,20 +1522,22 @@ export default function App() {
               </h1>
 
               {/* 40 Color Themes & Plasma Gradient Studio */}
-              <div className="rounded-xl border border-[#E4E0D7]/90 bg-white/84 p-5 backdrop-blur-md dark:border-[#262930]/90 dark:bg-[#141619]/78 sm:p-6">
+              <div className="app-card-bg rounded-xl border border-[#E4E0D7]/90 p-5 dark:border-[#262930]/90 sm:p-6">
                 <ThemePanel
                   themeId={activeTheme.id}
                   darkMode={darkMode}
                   plasma={plasma}
+                  transparency={transparency}
                   locale={locale}
                   onSelectTheme={setThemeId}
                   onToggleDarkMode={() => setDarkMode((v) => !v)}
                   onUpdatePlasma={handleUpdatePlasma}
+                  onUpdateTransparency={handleUpdateTransparency}
                   onResetAppearance={handleResetAppearance}
                 />
               </div>
 
-              <div className="divide-y divide-zinc-200/80 rounded-lg border border-zinc-200/80 bg-white/84 backdrop-blur-md dark:divide-zinc-800/80 dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+              <div className="app-card-bg divide-y divide-zinc-200/80 rounded-lg border border-zinc-200/80 dark:divide-zinc-800/80 dark:border-zinc-800/80">
                 <div className="flex items-center justify-between p-5">
                   <div>
                     <div className="text-sm font-medium">{t.languageLabel}</div>
@@ -1603,17 +1620,19 @@ export default function App() {
           />
           <aside
             aria-label={locale === 'fr' ? 'Studio de thèmes et fond plasma' : 'Theme and plasma studio'}
-            className="animate-sooty-drawer relative z-10 flex h-full w-full max-w-[26.5rem] flex-col border-l border-[#E4E0D7]/90 bg-white/88 shadow-2xl backdrop-blur-lg dark:border-[#262930]/90 dark:bg-[#141619]/86"
+            className="animate-sooty-drawer app-drawer-bg relative z-10 flex h-full w-full max-w-[26.5rem] flex-col border-l border-[#E4E0D7]/90 shadow-2xl dark:border-[#262930]/90"
           >
             <ThemePanel
               compact
               themeId={activeTheme.id}
               darkMode={darkMode}
               plasma={plasma}
+              transparency={transparency}
               locale={locale}
               onSelectTheme={setThemeId}
               onToggleDarkMode={() => setDarkMode((v) => !v)}
               onUpdatePlasma={handleUpdatePlasma}
+              onUpdateTransparency={handleUpdateTransparency}
               onResetAppearance={handleResetAppearance}
               onClose={() => setShowThemeDrawer(false)}
             />
