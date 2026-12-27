@@ -1,0 +1,6 @@
+{
+  "name": "Sooty Vault",
+  "description": "Local-first encrypted visual asset manager with native Rust + GPUI Windows/Linux build blueprint, hybrid post-quantum SQLite vault architecture, AI team orchestration (team.md), and interactive 10-language web preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

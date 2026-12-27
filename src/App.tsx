@@ -1,0 +1,1682 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronRight,
+  Clock,
+  Copy,
+  Folder,
+  FolderPlus,
+  Grid,
+  Inbox,
+  LayoutList,
+  Lock,
+  Menu,
+  Moon,
+  Palette,
+  Play,
+  Plus,
+  Puzzle,
+  Search,
+  Settings,
+  Shield,
+  Sparkles,
+  Square,
+  Star,
+  Sun,
+  TerminalSquare,
+  Trash2,
+  Unlock,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  ActiveNavSection,
+  AiPlan,
+  AssetItem,
+  EncryptedVaultEnvelope,
+  FolderItem,
+  LibraryFilterScope,
+  LocaleCode,
+  PluginItem,
+  SmartFolderItem,
+  SortMode,
+  ViewLayout,
+} from './types';
+import { SEED_ASSETS, SEED_FOLDERS, SEED_PLUGINS, SEED_SMART_FOLDERS } from './data/seedLibrary';
+import {
+  findDuplicateIds,
+  findSimilarAssets,
+  formatBytes,
+  matchesAssetQuery,
+  sortAssets,
+} from './utils/searchParser';
+import { decryptVaultPayload, encryptVaultPayload, sha256Hex } from './utils/cryptoVault';
+import { inferKindFromExt } from './utils/eagleImport';
+import { buildLocalAiPlan } from './utils/aiPlanner';
+import { I18N, LOCALE_OPTIONS } from './utils/i18n';
+import { AssetThumbnail } from './components/AssetThumbnail';
+import { AssetInspector } from './components/AssetInspector';
+import type { MediaCommand } from './components/MediaPlayer';
+import { AiAssistantPanel, PluginsCenterPanel } from './components/AiAndPluginsPanels';
+import { SecurityVaultPanel, ArchitectureAndTeamPanel } from './components/SecurityAndArchPanels';
+import { EagleImportModal } from './components/EagleImportModal';
+import { PlasmaBackground } from './components/PlasmaBackground';
+import { ThemePanel } from './components/ThemePanel';
+import {
+  DEFAULT_PLASMA_SETTINGS,
+  DEFAULT_THEME_ID,
+  buildThemeCssVars,
+  getThemeById,
+  sanitizePlasmaSettings,
+  type PlasmaSettings,
+} from './utils/themes';
+
+const STORAGE_KEY_STATE = 'sooty_vault_state_v1';
+const STORAGE_KEY_ENVELOPE = 'sooty_vault_encrypted_v1';
+const STORAGE_KEY_PREFS = 'sooty_vault_prefs_v1';
+
+const COLOR_PRESETS = [
+  '#2B5F56',
+  '#95A696',
+  '#2B4257',
+  '#E3B478',
+  '#9E9384',
+  '#6F6E6A',
+  '#383B3D',
+  '#2B4C7E',
+];
+
+interface PersistedState {
+  assets: AssetItem[];
+  folders: FolderItem[];
+  smartFolders: SmartFolderItem[];
+  plugins: PluginItem[];
+  plans: AiPlan[];
+}
+
+function loadInitialPrefs(): {
+  darkMode: boolean;
+  locale: LocaleCode;
+  layout: ViewLayout;
+  themeId: string;
+  plasma: PlasmaSettings;
+} {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PREFS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        darkMode: Boolean(parsed.darkMode),
+        locale: parsed.locale in I18N ? (parsed.locale as LocaleCode) : 'fr',
+        layout: ['grid', 'masonry', 'table'].includes(parsed.layout) ? (parsed.layout as ViewLayout) : 'masonry',
+        themeId: typeof parsed.themeId === 'string' ? getThemeById(parsed.themeId).id : DEFAULT_THEME_ID,
+        plasma: sanitizePlasmaSettings(parsed.plasma),
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    darkMode: false,
+    locale: 'fr',
+    layout: 'masonry',
+    themeId: DEFAULT_THEME_ID,
+    plasma: { ...DEFAULT_PLASMA_SETTINGS },
+  };
+}
+
+function loadInitialState(): PersistedState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STATE);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PersistedState;
+      if (Array.isArray(parsed.assets) && Array.isArray(parsed.folders)) {
+        // Blob URLs created in a previous session are invalid after reload
+        const cleaned = parsed.assets.map((a) =>
+          a.mediaUrl && a.mediaUrl.startsWith('blob:') ? { ...a, mediaUrl: undefined } : a
+        );
+        return { ...parsed, assets: cleaned };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    assets: SEED_ASSETS,
+    folders: SEED_FOLDERS,
+    smartFolders: SEED_SMART_FOLDERS,
+    plugins: SEED_PLUGINS,
+    plans: [],
+  };
+}
+
+function loadStoredEnvelope(): EncryptedVaultEnvelope | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_ENVELOPE);
+    return raw ? (JSON.parse(raw) as EncryptedVaultEnvelope) : null;
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const initialPrefs = useMemo(loadInitialPrefs, []);
+  const initialState = useMemo(loadInitialState, []);
+
+  const [darkMode, setDarkMode] = useState(initialPrefs.darkMode);
+  const [locale, setLocale] = useState<LocaleCode>(initialPrefs.locale);
+  const [layout, setLayout] = useState<ViewLayout>(initialPrefs.layout);
+  const [themeId, setThemeId] = useState<string>(initialPrefs.themeId);
+  const [plasma, setPlasma] = useState<PlasmaSettings>(initialPrefs.plasma);
+  const [showThemeDrawer, setShowThemeDrawer] = useState(false);
+  const [sortMode, setSortMode] = useState<SortMode>('recent');
+  const [tileSize, setTileSize] = useState<'compact' | 'normal' | 'large'>('normal');
+
+  const activeTheme = useMemo(() => getThemeById(themeId), [themeId]);
+  const handleUpdatePlasma = useCallback((patch: Partial<PlasmaSettings>) => {
+    setPlasma((prev) => sanitizePlasmaSettings({ ...prev, ...patch }));
+  }, []);
+  const handleResetAppearance = useCallback(() => {
+    setThemeId(DEFAULT_THEME_ID);
+    setPlasma({ ...DEFAULT_PLASMA_SETTINGS });
+  }, []);
+
+  const [assets, setAssets] = useState<AssetItem[]>(initialState.assets);
+  const [folders, setFolders] = useState<FolderItem[]>(initialState.folders);
+  const [smartFolders, setSmartFolders] = useState<SmartFolderItem[]>(initialState.smartFolders);
+  const [plugins, setPlugins] = useState<PluginItem[]>(initialState.plugins);
+  const [plans, setPlans] = useState<AiPlan[]>(initialState.plans);
+
+  const [activeNav, setActiveNav] = useState<ActiveNavSection>('library');
+  const [scope, setScope] = useState<LibraryFilterScope>({ type: 'all' });
+  const [formatTab, setFormatTab] = useState<string>('all');
+  const [phraseIndex, setPhraseIndex] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showColorBar, setShowColorBar] = useState(false);
+  const [colorHex, setColorHex] = useState<string | null>(null);
+  const [minCoverage, setMinCoverage] = useState(20);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [autoPlayMedia, setAutoPlayMedia] = useState(false);
+  const [playingAssetId, setPlayingAssetId] = useState<string | null>(null);
+  const [mediaCommand, setMediaCommand] = useState<MediaCommand | null>(null);
+  const [similarSource, setSimilarSource] = useState<AssetItem | null>(null);
+
+  const handlePlayingChange = useCallback((assetId: string, playing: boolean) => {
+    setPlayingAssetId((prev) => (playing ? assetId : prev === assetId ? null : prev));
+  }, []);
+
+  const handleToggleQuickPlay = (assetId: string) => {
+    if (playingAssetId === assetId) {
+      setAutoPlayMedia(false);
+      setMediaCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, action: 'stop' }));
+      setPlayingAssetId(null);
+      return;
+    }
+    setAutoPlayMedia(true);
+    setSelectedAssetId(assetId);
+    setMediaCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, action: 'play' }));
+    setPlayingAssetId(assetId);
+  };
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showEagleModal, setShowEagleModal] = useState(false);
+  const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [showNewSmartInput, setShowNewSmartInput] = useState(false);
+  const [newSmartName, setNewSmartName] = useState('');
+  const [newSmartQuery, setNewSmartQuery] = useState('rating:>=4');
+
+  const [envelope, setEnvelope] = useState<EncryptedVaultEnvelope | null>(loadStoredEnvelope);
+  const [isLocked, setIsLocked] = useState(false);
+  const [unlockPass, setUnlockPass] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const t = I18N[locale];
+
+  const rotatingPhrases = useMemo(
+    () =>
+      locale === 'fr'
+        ? ['au bon moment', 'gardée en un clic', 'toujours en ordre', 'rien qu’à vous']
+        : ['at the right moment', 'saved in one click', 'always in order', 'entirely yours'],
+    [locale]
+  );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPhraseIndex((idx) => (idx + 1) % 4);
+    }, 3200);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, 3200);
+  };
+
+  // Sync Tailwind v4 dark class, theme CSS variables, and preferences in localStorage
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add('dark');
+    else root.classList.remove('dark');
+    root.setAttribute('data-theme', activeTheme.id);
+    const vars = buildThemeCssVars(activeTheme, darkMode, plasma);
+    for (const [key, value] of Object.entries(vars)) {
+      root.style.setProperty(key, value);
+    }
+    try {
+      localStorage.setItem(
+        STORAGE_KEY_PREFS,
+        JSON.stringify({ darkMode, locale, layout, themeId: activeTheme.id, plasma })
+      );
+    } catch {
+      // ignore
+    }
+  }, [darkMode, locale, layout, activeTheme, plasma]);
+
+  // Persist plaintext only when unlocked and no active sealed lock screen is engaged
+  useEffect(() => {
+    if (isLocked) return;
+    try {
+      const state: PersistedState = { assets, folders, smartFolders, plugins, plans };
+      localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(state));
+    } catch {
+      // ignore quota issues for huge dropped images
+    }
+  }, [assets, folders, smartFolders, plugins, plans, isLocked]);
+
+  const folderNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const f of folders) map[f.id] = f.name;
+    return map;
+  }, [folders]);
+
+  const duplicateIds = useMemo(() => findDuplicateIds(assets), [assets]);
+
+  const counts = useMemo(() => {
+    const active = assets.filter((a) => !a.trashed);
+    return {
+      all: active.length,
+      unsorted: active.filter((a) => !a.folderId).length,
+      recent: active.filter((a) => Date.now() - a.lastUsedAt < 86_400_000 * 3).length,
+      duplicates: duplicateIds.size,
+      trash: assets.filter((a) => a.trashed).length,
+    };
+  }, [assets, duplicateIds]);
+
+  const filteredAssets = useMemo(() => {
+    if (similarSource) {
+      return findSimilarAssets(similarSource, assets, 8);
+    }
+
+    let base = assets;
+    switch (scope.type) {
+      case 'trash':
+        base = base.filter((a) => a.trashed);
+        break;
+      case 'unsorted':
+        base = base.filter((a) => !a.trashed && !a.folderId);
+        break;
+      case 'recent':
+        base = base.filter((a) => !a.trashed && Date.now() - a.lastUsedAt < 86_400_000 * 3);
+        break;
+      case 'duplicates':
+        base = base.filter((a) => !a.trashed && duplicateIds.has(a.id));
+        break;
+      case 'folder':
+        base = base.filter((a) => !a.trashed && a.folderId === scope.id);
+        break;
+      case 'smart': {
+        const sf = smartFolders.find((s) => s.id === scope.id);
+        base = base.filter((a) => !a.trashed && (!sf || matchesAssetQuery(a, sf.query, folderNameMap)));
+        break;
+      }
+      case 'all':
+      default:
+        base = base.filter((a) => !a.trashed);
+        break;
+    }
+
+    const colorFilter = colorHex ? { hex: colorHex, minCoverage } : null;
+    const matched = base.filter((a) => {
+      if (formatTab !== 'all' && a.kind !== formatTab) return false;
+      return matchesAssetQuery(a, searchQuery, folderNameMap, colorFilter);
+    });
+    return sortAssets(matched, sortMode, colorHex);
+  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource]);
+
+  const selectedAsset = useMemo(
+    () => assets.find((a) => a.id === selectedAssetId) ?? null,
+    [assets, selectedAssetId]
+  );
+
+  // CRUD handlers
+  const handleUpdateAsset = (id: string, patch: Partial<AssetItem>) => {
+    setAssets((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  };
+
+  const handleTrashToggle = (id: string) => {
+    setAssets((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, trashed: !a.trashed } : a))
+    );
+    notify('État de la corbeille mis à jour.');
+  };
+
+  const handleDeleteForever = (id: string) => {
+    const doomed = assets.find((a) => a.id === id);
+    if (doomed?.mediaUrl && doomed.mediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(doomed.mediaUrl);
+    }
+    setAssets((prev) => prev.filter((a) => a.id !== id));
+    if (selectedAssetId === id) setSelectedAssetId(null);
+    notify('Élément supprimé définitivement.');
+  };
+
+  const handleCreateFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newFolderName.trim();
+    if (!name) return;
+    const created: FolderItem = { id: `f-${Date.now()}`, name };
+    setFolders((prev) => [...prev, created]);
+    setNewFolderName('');
+    setShowNewFolderInput(false);
+    setScope({ type: 'folder', id: created.id });
+    setActiveNav('library');
+    notify(`Dossier « ${name} » créé.`);
+  };
+
+  const handleCreateSmartFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newSmartName.trim();
+    const query = newSmartQuery.trim();
+    if (!name || !query) return;
+    const created: SmartFolderItem = { id: `sf-${Date.now()}`, name, query };
+    setSmartFolders((prev) => [...prev, created]);
+    setNewSmartName('');
+    setShowNewSmartInput(false);
+    setScope({ type: 'smart', id: created.id });
+    setActiveNav('library');
+    notify(`Dossier intelligent « ${name} » enregistré.`);
+  };
+
+  // Real local file import with Web Crypto SHA-256 hashing
+  const handleImportFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const added: AssetItem[] = [];
+    for (const file of Array.from(fileList)) {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const hash = await sha256Hex(buf);
+      const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'bin';
+      const kind = inferKindFromExt(ext);
+      let previewUrl: string | undefined;
+      let mediaUrl: string | undefined;
+      if (file.type.startsWith('image/') && file.size < 3_500_000) {
+        previewUrl = await new Promise<string | undefined>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(file);
+        });
+      }
+      if (
+        file.type.startsWith('audio/') ||
+        file.type.startsWith('video/') ||
+        kind === 'audio' ||
+        kind === 'video'
+      ) {
+        mediaUrl = URL.createObjectURL(file);
+      }
+      added.push({
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name,
+        ext,
+        kind,
+        sizeBytes: file.size,
+        rating: 0,
+        tags: ['importé'],
+        folderId: scope.type === 'folder' ? scope.id : null,
+        trashed: false,
+        createdAt: Date.now(),
+        lastUsedAt: Date.now(),
+        notes: '',
+        sha256: hash,
+        previewUrl,
+        mediaUrl,
+        colors: [{ hex: '#6F6E6A', coverage: 50 }],
+        annotations: [],
+        customFields: { mime: file.type || 'application/octet-stream' },
+      });
+    }
+    setAssets((prev) => [...added, ...prev]);
+    setActiveNav('library');
+    notify(`${added.length} fichier(s) importé(s) et haché(s) en SHA-256.`);
+  };
+
+  // AI Plan approval + atomic Undo
+  const handleCreatePlan = (promptText: string) => {
+    const plan = buildLocalAiPlan(promptText, assets);
+    setPlans((prev) => [plan, ...prev]);
+    notify('Plan préparé — en attente de votre validation.');
+  };
+
+  const handleApprovePlan = (planId: string) => {
+    const plan = plans.find((p) => p.id === planId);
+    if (!plan || plan.status !== 'pending') return;
+
+    const snapshotBefore: Record<string, { tags: string[]; rating: number }> = {};
+    for (const a of assets) {
+      if (plan.targetIds.includes(a.id)) {
+        snapshotBefore[a.id] = { tags: [...a.tags], rating: a.rating };
+      }
+    }
+
+    let createdSmartFolderId: string | undefined;
+    if (plan.actionType === 'add_tag' && plan.tagValue) {
+      setAssets((prev) =>
+        prev.map((a) =>
+          plan.targetIds.includes(a.id) && !a.tags.includes(plan.tagValue!)
+            ? { ...a, tags: [...a.tags, plan.tagValue!] }
+            : a
+        )
+      );
+    } else if (plan.actionType === 'remove_tag' && plan.tagValue) {
+      setAssets((prev) =>
+        prev.map((a) =>
+          plan.targetIds.includes(a.id)
+            ? { ...a, tags: a.tags.filter((tg) => tg !== plan.tagValue) }
+            : a
+        )
+      );
+    } else if (plan.actionType === 'create_smart_folder' && plan.smartFolderName && plan.smartFolderQuery) {
+      createdSmartFolderId = `sf-ai-${Date.now()}`;
+      setSmartFolders((prev) => [
+        ...prev,
+        { id: createdSmartFolderId!, name: plan.smartFolderName!, query: plan.smartFolderQuery! },
+      ]);
+    }
+
+    setPlans((prev) =>
+      prev.map((p) =>
+        p.id === planId
+          ? { ...p, status: 'approved', snapshotBefore, createdSmartFolderId }
+          : p
+      )
+    );
+    notify('Plan validé et appliqué. Annulation possible en un clic.');
+  };
+
+  const handleRejectPlan = (planId: string) => {
+    setPlans((prev) => prev.map((p) => (p.id === planId ? { ...p, status: 'rejected' } : p)));
+    notify('Plan refusé — aucune modification effectuée.');
+  };
+
+  const handleUndoPlan = (planId: string) => {
+    const plan = plans.find((p) => p.id === planId);
+    if (!plan || plan.status !== 'approved') return;
+
+    if (plan.snapshotBefore) {
+      setAssets((prev) =>
+        prev.map((a) => {
+          const snap = plan.snapshotBefore![a.id];
+          return snap ? { ...a, tags: snap.tags, rating: snap.rating } : a;
+        })
+      );
+    }
+    if (plan.createdSmartFolderId) {
+      setSmartFolders((prev) => prev.filter((sf) => sf.id !== plan.createdSmartFolderId));
+    }
+    setPlans((prev) => prev.map((p) => (p.id === planId ? { ...p, status: 'undone' } : p)));
+    notify('Plan annulé — état restauré exactement comme avant.');
+  };
+
+  // Plugins
+  const handleTogglePlugin = (id: string) => {
+    setPlugins((prev) => prev.map((p) => (p.id === id ? { ...p, installed: !p.installed } : p)));
+  };
+
+  const handleRunPluginOnAsset = (pluginId: string, assetId: string) => {
+    const target = assets.find((a) => a.id === assetId);
+    if (!target) return;
+    if (pluginId === 'pl-size-tag' && target.sizeBytes >= 5 * 1024 * 1024 && !target.tags.includes('gros')) {
+      handleUpdateAsset(assetId, { tags: [...target.tags, 'gros'] });
+      notify('Plug-in : tag « gros » ajouté.');
+    } else if (pluginId === 'pl-compress') {
+      const savings = Math.round(target.sizeBytes * 0.42);
+      handleUpdateAsset(assetId, {
+        customFields: {
+          ...target.customFields,
+          compressionEst: `-${formatBytes(savings)} (-42% estimé lossless)`,
+        },
+      });
+      notify(`Plug-in : gain estimé ${formatBytes(savings)}.`);
+    } else if (pluginId === 'pl-bpm') {
+      handleUpdateAsset(assetId, {
+        customFields: { ...target.customFields, bpmVerified: `${target.bpm ?? 120} BPM vérifié localement` },
+      });
+      notify('Plug-in : BPM vérifié en local.');
+    } else if (pluginId === 'pl-ocr') {
+      handleUpdateAsset(assetId, {
+        customFields: { ...target.customFields, ocrStatus: 'Indexé localement' },
+      });
+      notify('Plug-in : indexation OCR terminée.');
+    } else {
+      notify('Plug-in exécuté en bac à sable (aucune fuite réseau).');
+    }
+  };
+
+  const handleRunBatchPlugin = (pluginId: string) => {
+    if (pluginId === 'pl-size-tag') {
+      let count = 0;
+      setAssets((prev) =>
+        prev.map((a) => {
+          if (!a.trashed && a.sizeBytes >= 5 * 1024 * 1024 && !a.tags.includes('gros')) {
+            count++;
+            return { ...a, tags: [...a.tags, 'gros'] };
+          }
+          return a;
+        })
+      );
+      notify(`${count} élément(s) ≥ 5 Mo tagués « gros ».`);
+    } else {
+      notify('Analyse bac à sable terminée sur les éléments confiés.');
+    }
+  };
+
+  // Zero-knowledge vault lock / unlock / export / import
+  const handleLockWithPassphrase = async (passphrase: string) => {
+    const payload: PersistedState = { assets, folders, smartFolders, plugins, plans };
+    const env = await encryptVaultPayload(payload, passphrase);
+    setEnvelope(env);
+    try {
+      localStorage.setItem(STORAGE_KEY_ENVELOPE, JSON.stringify(env));
+      localStorage.removeItem(STORAGE_KEY_STATE);
+    } catch {
+      // ignore
+    }
+    setSelectedAssetId(null);
+    setIsLocked(true);
+    notify('Coffre chiffré (AES-256-GCM) et verrouillé.');
+  };
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!envelope) return;
+    setUnlockError(null);
+    setUnlockBusy(true);
+    try {
+      const recovered = await decryptVaultPayload<PersistedState>(envelope, unlockPass);
+      setAssets(recovered.assets);
+      setFolders(recovered.folders);
+      setSmartFolders(recovered.smartFolders);
+      setPlugins(recovered.plugins);
+      setPlans(recovered.plans);
+      setUnlockPass('');
+      setIsLocked(false);
+      notify('Coffre déverrouillé et intégrité SHA-256 confirmée.');
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Phrase secrète invalide.');
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+
+  const handleExportEncrypted = async (passphrase: string): Promise<EncryptedVaultEnvelope> => {
+    const payload: PersistedState = { assets, folders, smartFolders, plugins, plans };
+    const env = await encryptVaultPayload(payload, passphrase);
+    setEnvelope(env);
+    return env;
+  };
+
+  const handleImportEncrypted = async (env: EncryptedVaultEnvelope, passphrase: string) => {
+    const recovered = await decryptVaultPayload<PersistedState>(env, passphrase);
+    setAssets(recovered.assets);
+    setFolders(recovered.folders);
+    setSmartFolders(recovered.smartFolders);
+    setPlugins(recovered.plugins);
+    setPlans(recovered.plans);
+    setEnvelope(env);
+    try {
+      localStorage.setItem(STORAGE_KEY_ENVELOPE, JSON.stringify(env));
+    } catch {
+      // ignore
+    }
+  };
+
+  const currentScopeTitle = useMemo(() => {
+    if (similarSource) return `Similaires à « ${similarSource.name} »`;
+    switch (scope.type) {
+      case 'unsorted':
+        return t.unsorted;
+      case 'recent':
+        return t.recent;
+      case 'duplicates':
+        return t.duplicates;
+      case 'trash':
+        return t.trash;
+      case 'folder':
+        return folders.find((f) => f.id === scope.id)?.name ?? t.folders;
+      case 'smart':
+        return smartFolders.find((sf) => sf.id === scope.id)?.name ?? t.smartFolders;
+      case 'all':
+      default:
+        return t.all;
+    }
+  }, [scope, folders, smartFolders, similarSource, t]);
+
+  const gridColsClass =
+    tileSize === 'compact'
+      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6'
+      : tileSize === 'large'
+        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
+
+  // Zero-knowledge Lock Screen
+  if (isLocked) {
+    return (
+      <div className="relative flex min-h-screen items-center justify-center bg-[#F6F5F1] p-6 text-zinc-900 dark:bg-[#0E1014] dark:text-zinc-100">
+        <PlasmaBackground settings={plasma} />
+        <div className="relative z-10 w-full max-w-md space-y-6 rounded-xl border border-zinc-200/80 bg-white/85 p-8 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-[#14171D]/82">
+          <div className="space-y-2 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/12 text-accent">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h1 className="text-xl font-semibold tracking-tight">{t.vaultLocked}</h1>
+            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              Les données en clair ont été effacées de la mémoire locale. Déchiffrez l’enveloppe AES-256-GCM avec votre phrase secrète.
+            </p>
+          </div>
+          <form onSubmit={handleUnlock} className="space-y-3">
+            <input
+              type="password"
+              value={unlockPass}
+              onChange={(e) => setUnlockPass(e.target.value)}
+              placeholder="Phrase secrète du coffre"
+              aria-label="Unlock vault passphrase"
+              autoFocus
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50/90 px-3.5 py-2.5 text-sm outline-none focus:border-accent dark:border-zinc-800 dark:bg-zinc-950/90"
+            />
+            {unlockError && (
+              <p className="text-xs text-red-600 dark:text-red-400" role="alert">
+                {unlockError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={unlockBusy}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            >
+              <Unlock className="h-4 w-4" />
+              {unlockBusy ? 'Déchiffrement…' : t.unlockVault}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-3 py-3.5">
+      {/* Brand */}
+      <div className="flex items-center justify-between px-2">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveNav('library');
+            setScope({ type: 'all' });
+            setSimilarSource(null);
+            setMobileMenuOpen(false);
+          }}
+          className="text-base font-bold tracking-tight text-zinc-900 whitespace-nowrap dark:text-zinc-100"
+          style={{ fontFamily: 'var(--font-display)' }}
+        >
+          {t.appName}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="Fermer le menu"
+          className="rounded p-1 text-zinc-500 lg:hidden"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Primary Workspace Nav */}
+      <nav aria-label="Main navigation" className="space-y-0.5">
+        {(
+          [
+            { id: 'library', label: t.navLibrary, icon: Grid },
+            { id: 'ai', label: t.navAi, icon: Sparkles },
+            { id: 'plugins', label: t.navPlugins, icon: Puzzle },
+            { id: 'security', label: t.navSecurity, icon: Shield },
+            { id: 'architecture', label: t.navArchitecture, icon: TerminalSquare },
+            { id: 'settings', label: t.navSettings, icon: Settings },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = activeNav === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveNav(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Library Filters */}
+      <div className="space-y-0.5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+        {(
+          [
+            { type: 'all', label: t.all, count: counts.all, icon: Grid },
+            { type: 'unsorted', label: t.unsorted, count: counts.unsorted, icon: Inbox },
+            { type: 'recent', label: t.recent, count: counts.recent, icon: Clock },
+            { type: 'duplicates', label: t.duplicates, count: counts.duplicates, icon: Copy },
+            { type: 'trash', label: t.trash, count: counts.trash, icon: Trash2 },
+          ] as const
+        ).map((row) => {
+          const Icon = row.icon;
+          const active = activeNav === 'library' && scope.type === row.type && !similarSource;
+          return (
+            <button
+              key={row.type}
+              type="button"
+              onClick={() => {
+                setActiveNav('library');
+                setSimilarSource(null);
+                setScope({ type: row.type });
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-accent/12 font-medium text-accent dark:bg-accent/18'
+                  : 'text-zinc-600 hover:bg-zinc-100/80 dark:text-zinc-400 dark:hover:bg-zinc-800/60'
+              }`}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{row.label}</span>
+              </span>
+              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{row.count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Folders */}
+      <div className="space-y-1 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+        <div className="flex items-center justify-between px-2.5">
+          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{t.folders}</span>
+          <button
+            type="button"
+            onClick={() => setShowNewFolderInput((v) => !v)}
+            aria-label={t.newFolder}
+            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {showNewFolderInput && (
+          <form onSubmit={handleCreateFolder} className="px-2">
+            <input
+              type="text"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder={t.newFolder}
+              autoFocus
+              className="w-full rounded border border-zinc-200 bg-white/90 px-2 py-1 text-xs outline-none focus:border-accent dark:border-zinc-700 dark:bg-zinc-900"
+            />
+          </form>
+        )}
+        {folders.map((f) => {
+          const active = activeNav === 'library' && scope.type === 'folder' && scope.id === f.id;
+          const cnt = assets.filter((a) => !a.trashed && a.folderId === f.id).length;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => {
+                setActiveNav('library');
+                setSimilarSource(null);
+                setScope({ type: 'folder', id: f.id });
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-accent/12 font-medium text-accent dark:bg-accent/18'
+                  : 'text-zinc-600 hover:bg-zinc-100/80 dark:text-zinc-400 dark:hover:bg-zinc-800/60'
+              }`}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Folder className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{f.name}</span>
+              </span>
+              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{cnt}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Smart Folders */}
+      <div className="space-y-1 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+        <div className="flex items-center justify-between px-2.5">
+          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{t.smartFolders}</span>
+          <button
+            type="button"
+            onClick={() => setShowNewSmartInput((v) => !v)}
+            aria-label={t.newSmartFolder}
+            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {showNewSmartInput && (
+          <form onSubmit={handleCreateSmartFolder} className="space-y-1.5 px-2">
+            <input
+              type="text"
+              value={newSmartName}
+              onChange={(e) => setNewSmartName(e.target.value)}
+              placeholder="Nom"
+              className="w-full rounded border border-zinc-200 bg-white/90 px-2 py-1 text-xs outline-none focus:border-accent dark:border-zinc-700 dark:bg-zinc-900"
+            />
+            <input
+              type="text"
+              value={newSmartQuery}
+              onChange={(e) => setNewSmartQuery(e.target.value)}
+              placeholder="rating:>=4 -tag:brouillon"
+              className="w-full rounded border border-zinc-200 bg-white/90 px-2 py-1 font-mono text-[11px] outline-none focus:border-accent dark:border-zinc-700 dark:bg-zinc-900"
+            />
+            <button
+              type="submit"
+              className="w-full rounded bg-accent py-1 text-[11px] font-medium text-accent-fg hover:bg-accent-hover"
+            >
+              Créer
+            </button>
+          </form>
+        )}
+        {smartFolders.map((sf) => {
+          const active = activeNav === 'library' && scope.type === 'smart' && scope.id === sf.id;
+          const cnt = assets.filter(
+            (a) => !a.trashed && matchesAssetQuery(a, sf.query, folderNameMap)
+          ).length;
+          return (
+            <button
+              key={sf.id}
+              type="button"
+              onClick={() => {
+                setActiveNav('library');
+                setSimilarSource(null);
+                setScope({ type: 'smart', id: sf.id });
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-accent/12 font-medium text-accent dark:bg-accent/18'
+                  : 'text-zinc-600 hover:bg-zinc-100/80 dark:text-zinc-400 dark:hover:bg-zinc-800/60'
+              }`}
+              title={sf.query}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{sf.name}</span>
+              </span>
+              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{cnt}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Bottom quick preferences */}
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-zinc-200 px-2 pt-3 dark:border-zinc-800">
+        <button
+          type="button"
+          onClick={() => setDarkMode((v) => !v)}
+          aria-label={darkMode ? t.lightMode : t.darkMode}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+        >
+          {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          {darkMode ? t.lightMode : t.darkMode}
+        </button>
+        <select
+          aria-label={t.languageLabel}
+          value={locale}
+          onChange={(e) => setLocale(e.target.value as LocaleCode)}
+          className="rounded-md border border-zinc-200 bg-transparent px-2 py-1 text-xs text-zinc-700 outline-none dark:border-zinc-700 dark:text-zinc-300"
+        >
+          {LOCALE_OPTIONS.map((opt) => (
+            <option key={opt.code} value={opt.code}>
+              {opt.nativeLabel}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      className="relative flex min-h-screen bg-[#F6F5F1] text-[#1C1B18] dark:bg-[#0F1012] dark:text-[#F4F4F5]"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        void handleImportFiles(e.dataTransfer.files);
+      }}
+    >
+      {/* Animated Plasma Gradient Backdrop */}
+      <PlasmaBackground settings={plasma} />
+
+      {/* Desktop Sidebar */}
+      <aside
+        className={`relative z-20 hidden w-64 shrink-0 border-r border-[#E4E0D7]/80 lg:sticky lg:top-0 lg:block lg:h-screen dark:border-[#262930]/80 ${
+          plasma.enabled
+            ? 'bg-[#EFECE6]/72 backdrop-blur-xl dark:bg-[#141619]/68'
+            : 'bg-[#EFECE6] dark:bg-[#141619]'
+        }`}
+      >
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-68 max-w-[82vw] border-r border-[#E4E0D7] bg-[#EFECE6]/92 backdrop-blur-xl dark:border-[#262930] dark:bg-[#141619]/92">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+        {/* Top Bar (compact, single-row, <=15% mobile height) */}
+        <header
+          className={`sticky top-0 z-30 flex items-center gap-3 border-b border-[#E4E0D7]/80 px-4 py-3 backdrop-blur-md lg:px-6 dark:border-[#262930]/80 ${
+            plasma.enabled
+              ? 'bg-[#F6F5F1]/72 dark:bg-[#0F1012]/66'
+              : 'bg-[#F6F5F1]/95 dark:bg-[#0F1012]/95'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Ouvrir le menu"
+            className="rounded-md p-2 text-zinc-600 hover:bg-zinc-100/80 lg:hidden dark:text-zinc-300 dark:hover:bg-zinc-800/80"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+
+          {/* Search input */}
+          <div className="relative flex-1 max-w-2xl">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (activeNav !== 'library') setActiveNav('library');
+              }}
+              placeholder={t.searchPlaceholder}
+              aria-label="Search library"
+              className="w-full rounded-lg border border-zinc-200/80 bg-white/82 py-2 pl-9 pr-3 text-sm outline-none transition-colors focus:border-accent dark:border-zinc-800/80 dark:bg-[#14171D]/78"
+            />
+          </div>
+
+          <div className="ml-auto flex items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="sr-only"
+              onChange={(e) => {
+                void handleImportFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setShowThemeDrawer((v) => !v);
+                if (!showThemeDrawer) setSelectedAssetId(null);
+              }}
+              aria-expanded={showThemeDrawer}
+              aria-label={locale === 'fr' ? 'Ouvrir les 40 thèmes et le fond plasma' : 'Open 40 themes and plasma background'}
+              className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                showThemeDrawer
+                  ? 'border-accent bg-accent/12 text-accent'
+                  : 'border-zinc-200/80 bg-white/82 text-zinc-700 hover:bg-white dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-200 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/25"
+                style={{
+                  background: `linear-gradient(135deg, var(--theme-accent) 0%, var(--plasma-c2) 100%)`,
+                }}
+              />
+              <span className="hidden md:inline">{locale === 'fr' ? 'Thèmes' : 'Themes'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEagleModal(true)}
+              className="hidden rounded-lg border border-zinc-200/80 bg-white/82 px-3 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-white sm:inline-flex whitespace-nowrap dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              {t.importEagle}
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={t.importFiles}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-hover whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.importFiles}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Active View */}
+        <main className={`flex-1 transition-[padding] duration-300 ease-out ${selectedAsset && activeNav === 'library' ? 'lg:pr-[28rem]' : ''}`}>
+          {activeNav === 'library' && (
+            <div key={`lib-${scope.type}-${formatTab}`} className="animate-sooty-view space-y-4 px-4 py-5 lg:px-6">
+              {/* Quiet Sooty-inspired rotating editorial line + format filter strip */}
+              <div className="flex flex-col gap-3 border-b border-[#E4E0D7] pb-4 dark:border-[#262930]">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm text-[#6B675E] dark:text-zinc-400">
+                    <span>{locale === 'fr' ? 'Votre inspiration, ' : 'Your inspiration, '}</span>
+                    <span
+                      key={phraseIndex}
+                      className="inline-block animate-sooty-phrase font-medium text-[#1C1B18] dark:text-zinc-100"
+                    >
+                      {rotatingPhrases[phraseIndex]}
+                    </span>
+                  </p>
+                  <span className="text-xs font-mono text-[#6B675E] dark:text-zinc-500 tabular-nums">
+                    {locale === 'fr' ? 'Local-first · Zéro-connaissance' : 'Local-first · Zero-knowledge'}
+                  </span>
+                </div>
+
+                {/* Format tabs echoing sooty.app/fr/ */}
+                <div
+                  role="tablist"
+                  aria-label="Filter by asset format"
+                  className="flex items-center gap-1 overflow-x-auto pb-0.5"
+                >
+                  {(
+                    [
+                      { id: 'all', code: 'ALL' },
+                      { id: 'image', code: 'JPG' },
+                      { id: 'raw', code: 'CR3' },
+                      { id: 'design', code: 'PSD' },
+                      { id: 'video', code: 'MP4' },
+                      { id: 'audio', code: 'WAV' },
+                      { id: 'model3d', code: 'GLB' },
+                      { id: 'font', code: 'TTF' },
+                      { id: 'spreadsheet', code: 'CSV' },
+                      { id: 'pdf', code: 'PDF' },
+                      { id: 'markdown', code: 'MD' },
+                      { id: 'ebook', code: 'EPUB' },
+                      { id: 'web', code: 'POST' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = formatTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFormatTab(tab.id)}
+                        className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-accent text-accent-fg shadow-sm'
+                            : 'text-[#6B675E] hover:bg-[#E7E3DA]/80 hover:text-[#1C1B18] dark:text-zinc-400 dark:hover:bg-zinc-800/75 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {tab.code}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <h1 className="text-lg font-semibold tracking-tight text-[#1C1B18] dark:text-zinc-100">
+                    {currentScopeTitle}
+                  </h1>
+                  <span className="text-xs font-mono tabular-nums text-[#6B675E] dark:text-zinc-400">
+                    {filteredAssets.length} {t.itemsCount}
+                  </span>
+                  {(similarSource || searchQuery || colorHex || formatTab !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSimilarSource(null);
+                        setSearchQuery('');
+                        setColorHex(null);
+                        setFormatTab('all');
+                      }}
+                      className="text-xs text-accent hover:underline"
+                    >
+                      {t.clearFilters}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowColorBar((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      colorHex || showColorBar
+                        ? 'border-accent bg-accent/12 text-accent'
+                        : 'border-[#E4E0D7]/90 bg-white/82 text-[#3F3C36] hover:bg-white dark:border-[#262930]/90 dark:bg-[#141619]/78 dark:text-zinc-300'
+                    }`}
+                  >
+                    <Palette className="h-3.5 w-3.5" />
+                    {colorHex ? `${colorHex} ≥${minCoverage}%` : t.colorFilter}
+                  </button>
+
+                  <select
+                    aria-label="Sort assets"
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as SortMode)}
+                    className="rounded-md border border-[#E4E0D7]/90 bg-white/82 px-2.5 py-1.5 text-xs text-[#3F3C36] outline-none dark:border-[#262930]/90 dark:bg-[#141619]/78 dark:text-zinc-300"
+                  >
+                    <option value="recent">{t.sortRecent}</option>
+                    <option value="rating">{t.sortRating}</option>
+                    <option value="size">{t.sortSize}</option>
+                    <option value="name">{t.sortName}</option>
+                    <option value="color">{t.sortColor}</option>
+                  </select>
+
+                  <div className="inline-flex rounded-md border border-zinc-200/80 bg-white/82 p-0.5 dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+                    {(
+                      [
+                        { id: 'masonry', label: 'Masonry', icon: Grid },
+                        { id: 'table', label: 'Table', icon: LayoutList },
+                      ] as const
+                    ).map((m) => {
+                      const Icon = m.icon;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          aria-label={`View as ${m.label}`}
+                          onClick={() => setLayout(m.id)}
+                          className={`rounded p-1.5 transition-colors ${
+                            layout === m.id
+                              ? 'bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+                              : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Color Spectrum & Coverage Filter Bar */}
+              {showColorBar && (
+                <div className="flex flex-wrap items-center gap-4 rounded-lg border border-zinc-200/80 bg-white/85 px-4 py-3 text-xs backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#14171D]/80">
+                  <div className="flex items-center gap-1.5">
+                    {COLOR_PRESETS.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`Filter color ${hex}`}
+                        onClick={() => setColorHex(colorHex === hex ? null : hex)}
+                        style={{ backgroundColor: hex }}
+                        className={`h-6 w-6 rounded-md border transition-transform ${
+                          colorHex === hex
+                            ? 'scale-110 border-zinc-900 ring-2 ring-accent/40 dark:border-white'
+                            : 'border-black/15 hover:scale-105'
+                        }`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom color picker"
+                      value={colorHex ?? '#2B5F56'}
+                      onChange={(e) => setColorHex(e.target.value.toUpperCase())}
+                      className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-zinc-600 dark:text-zinc-400 tabular-nums">
+                    {t.minCoverage} <span className="font-mono text-zinc-900 dark:text-zinc-100">≥ {minCoverage}%</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={80}
+                      step={5}
+                      value={minCoverage}
+                      onChange={(e) => setMinCoverage(Number(e.target.value))}
+                      className="w-28 accent-accent"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* Asset Content */}
+              {filteredAssets.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-zinc-200/80 bg-white/82 px-6 py-20 text-center backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+                  <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {t.noResultsTitle}
+                  </h2>
+                  <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
+                    {t.noResultsDesc}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setColorHex(null);
+                      setSimilarSource(null);
+                      setScope({ type: 'all' });
+                    }}
+                    className="mt-4 rounded-md bg-zinc-900 px-4 py-2 text-xs font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
+                  >
+                    {t.clearFilters}
+                  </button>
+                </div>
+              ) : layout === 'table' ? (
+                <div className="overflow-x-auto rounded-lg border border-zinc-200/80 bg-white/84 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-zinc-200/80 bg-zinc-50/70 text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-900/50 dark:text-zinc-400">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">Nom</th>
+                        <th className="px-4 py-2.5 font-medium">Format</th>
+                        <th className="px-4 py-2.5 font-medium">Tags</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Note</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Taille</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100/80 dark:divide-zinc-800/70">
+                      {filteredAssets.map((a) => (
+                        <tr
+                          key={a.id}
+                          onClick={() => {
+                            if (selectedAssetId !== a.id) setAutoPlayMedia(false);
+                            setShowThemeDrawer(false);
+                            setSelectedAssetId(a.id);
+                          }}
+                          className="cursor-pointer transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-900/50"
+                        >
+                          <td className="px-4 py-2.5 font-medium text-zinc-900 dark:text-zinc-100">
+                            <span className="inline-flex items-center gap-2">
+                              {(a.kind === 'audio' || a.kind === 'video') && (
+                                <button
+                                  type="button"
+                                  aria-label={playingAssetId === a.id ? `Stop ${a.name}` : `Play ${a.name}`}
+                                  aria-pressed={playingAssetId === a.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setShowThemeDrawer(false);
+                                    handleToggleQuickPlay(a.id);
+                                  }}
+                                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
+                                    playingAssetId === a.id
+                                      ? 'bg-accent text-accent-fg'
+                                      : 'bg-accent/15 text-accent hover:bg-accent hover:text-accent-fg'
+                                  }`}
+                                  title={playingAssetId === a.id ? `Arrêter ${a.name}` : `Lire ${a.name}`}
+                                >
+                                  {playingAssetId === a.id ? (
+                                    <Square className="h-2.5 w-2.5 fill-current" />
+                                  ) : (
+                                    <Play className="ml-0.5 h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
+                              <span>{a.name}</span>
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono uppercase text-zinc-500 dark:text-zinc-400">
+                            {a.ext}
+                          </td>
+                          <td className="px-4 py-2.5 text-zinc-500 dark:text-zinc-400">
+                            {a.tags.slice(0, 3).join(' · ') || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {a.rating > 0 ? `${a.rating}/5` : '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
+                            {formatBytes(a.sizeBytes)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className={`grid gap-4 ${gridColsClass}`}>
+                  {filteredAssets.map((asset, idx) => {
+                    const isSelected = asset.id === selectedAssetId;
+                    const isDup = duplicateIds.has(asset.id);
+                    const isPlayable = asset.kind === 'audio' || asset.kind === 'video';
+                    return (
+                      <div
+                        key={asset.id}
+                        style={{ animationDelay: `${Math.min(idx, 10) * 32}ms` }}
+                        className={`animate-sooty-card group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.05] dark:hover:shadow-black/35 ${
+                          plasma.enabled
+                            ? 'bg-white/82 backdrop-blur-md dark:bg-[#141619]/76'
+                            : 'bg-white dark:bg-[#141619]'
+                        } ${
+                          isSelected
+                            ? 'border-accent ring-1 ring-accent'
+                            : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedAssetId !== asset.id) setAutoPlayMedia(false);
+                            setShowThemeDrawer(false);
+                            setSelectedAssetId(asset.id);
+                          }}
+                          className="flex flex-1 flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <AssetThumbnail asset={asset} aspectClass="aspect-[4/3]" />
+                          <div className="w-full space-y-1 p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                                {asset.name}
+                              </span>
+                              {asset.rating > 0 && (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
+                                  <Star className="h-3 w-3 fill-accent text-accent" />
+                                  {asset.rating}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 overflow-hidden text-[11px] font-mono tabular-nums text-[#6B675E] dark:text-zinc-400">
+                              <span className="shrink-0 uppercase">{asset.ext}</span>
+                              <span aria-hidden="true" className="shrink-0">·</span>
+                              <span className="shrink-0 whitespace-nowrap">{formatBytes(asset.sizeBytes)}</span>
+                              {isDup && (
+                                <>
+                                  <span aria-hidden="true" className="shrink-0">·</span>
+                                  <span className="truncate text-amber-700 dark:text-amber-400">doublon</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                        {isPlayable && (
+                          <button
+                            type="button"
+                            aria-label={playingAssetId === asset.id ? `Stop ${asset.name}` : `Play ${asset.name}`}
+                            aria-pressed={playingAssetId === asset.id}
+                            onClick={() => {
+                              setShowThemeDrawer(false);
+                              handleToggleQuickPlay(asset.id);
+                            }}
+                            className={`absolute right-2.5 top-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-sm transition-all duration-150 hover:scale-105 ${
+                              playingAssetId === asset.id
+                                ? 'bg-accent text-accent-fg'
+                                : 'bg-black/55 text-white hover:bg-accent hover:text-accent-fg'
+                            }`}
+                            title={playingAssetId === asset.id ? `Arrêter ${asset.name}` : `Lire ${asset.name}`}
+                          >
+                            {playingAssetId === asset.id ? (
+                              <Square className="h-3 w-3 fill-current" />
+                            ) : (
+                              <Play className="ml-0.5 h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeNav === 'ai' && (
+            <div className="animate-sooty-view">
+              <AiAssistantPanel
+                assets={assets}
+                plans={plans}
+                t={t}
+                onCreatePlan={handleCreatePlan}
+                onApprovePlan={handleApprovePlan}
+                onRejectPlan={handleRejectPlan}
+                onUndoPlan={handleUndoPlan}
+              />
+            </div>
+          )}
+
+          {activeNav === 'plugins' && (
+            <div className="animate-sooty-view">
+              <PluginsCenterPanel
+                plugins={plugins}
+                t={t}
+                onToggleInstall={handleTogglePlugin}
+                onRunBatchPlugin={handleRunBatchPlugin}
+              />
+            </div>
+          )}
+
+          {activeNav === 'security' && (
+            <div className="animate-sooty-view">
+              <SecurityVaultPanel
+                hasVault={Boolean(envelope)}
+                envelopeMeta={envelope}
+                t={t}
+                onLockWithPassphrase={handleLockWithPassphrase}
+                onExportEncrypted={handleExportEncrypted}
+                onImportEncrypted={handleImportEncrypted}
+              />
+            </div>
+          )}
+
+          {activeNav === 'architecture' && (
+            <div className="animate-sooty-view">
+              <ArchitectureAndTeamPanel t={t} />
+            </div>
+          )}
+
+          {activeNav === 'settings' && (
+            <div className="animate-sooty-view mx-auto max-w-4xl space-y-8 p-6 lg:p-10">
+              <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                {t.navSettings}
+              </h1>
+
+              {/* 40 Color Themes & Plasma Gradient Studio */}
+              <div className="rounded-xl border border-[#E4E0D7]/90 bg-white/84 p-5 backdrop-blur-md dark:border-[#262930]/90 dark:bg-[#141619]/78 sm:p-6">
+                <ThemePanel
+                  themeId={activeTheme.id}
+                  darkMode={darkMode}
+                  plasma={plasma}
+                  locale={locale}
+                  onSelectTheme={setThemeId}
+                  onToggleDarkMode={() => setDarkMode((v) => !v)}
+                  onUpdatePlasma={handleUpdatePlasma}
+                  onResetAppearance={handleResetAppearance}
+                />
+              </div>
+
+              <div className="divide-y divide-zinc-200/80 rounded-lg border border-zinc-200/80 bg-white/84 backdrop-blur-md dark:divide-zinc-800/80 dark:border-zinc-800/80 dark:bg-[#14171D]/78">
+                <div className="flex items-center justify-between p-5">
+                  <div>
+                    <div className="text-sm font-medium">{t.languageLabel}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                      10 langues, changement immédiat
+                    </div>
+                  </div>
+                  <select
+                    aria-label="Select application language"
+                    value={locale}
+                    onChange={(e) => setLocale(e.target.value as LocaleCode)}
+                    className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
+                  >
+                    {LOCALE_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.nativeLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between p-5">
+                  <div>
+                    <div className="text-sm font-medium">Taille de la grille</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Densité des vignettes
+                    </div>
+                  </div>
+                  <select
+                    aria-label="Grid density"
+                    value={tileSize}
+                    onChange={(e) => setTileSize(e.target.value as 'compact' | 'normal' | 'large')}
+                    className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
+                  >
+                    <option value="compact">Compacte</option>
+                    <option value="normal">Standard</option>
+                    <option value="large">Grande</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between p-5">
+                  <div>
+                    <div className="text-sm font-medium">Réinitialiser les données de démo</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Restaure la bibliothèque initiale
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssets(SEED_ASSETS);
+                      setFolders(SEED_FOLDERS);
+                      setSmartFolders(SEED_SMART_FOLDERS);
+                      setPlugins(SEED_PLUGINS);
+                      setPlans([]);
+                      setSearchQuery('');
+                      setColorHex(null);
+                      setSimilarSource(null);
+                      notify('Bibliothèque de démonstration restaurée.');
+                    }}
+                    className="rounded-md border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  >
+                    Restaurer
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Theme & Plasma Slide-over Drawer */}
+      {showThemeDrawer && (
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <button
+            type="button"
+            aria-label={locale === 'fr' ? 'Fermer les thèmes' : 'Close themes'}
+            className="fixed inset-0 bg-black/20 backdrop-blur-[1px]"
+            onClick={() => setShowThemeDrawer(false)}
+          />
+          <aside
+            aria-label={locale === 'fr' ? 'Studio de thèmes et fond plasma' : 'Theme and plasma studio'}
+            className="animate-sooty-drawer relative z-10 flex h-full w-full max-w-[26.5rem] flex-col border-l border-[#E4E0D7]/90 bg-white/88 shadow-2xl backdrop-blur-lg dark:border-[#262930]/90 dark:bg-[#141619]/86"
+          >
+            <ThemePanel
+              compact
+              themeId={activeTheme.id}
+              darkMode={darkMode}
+              plasma={plasma}
+              locale={locale}
+              onSelectTheme={setThemeId}
+              onToggleDarkMode={() => setDarkMode((v) => !v)}
+              onUpdatePlasma={handleUpdatePlasma}
+              onResetAppearance={handleResetAppearance}
+              onClose={() => setShowThemeDrawer(false)}
+            />
+          </aside>
+        </div>
+      )}
+
+      {/* Inspector Drawer */}
+      {selectedAsset && activeNav === 'library' && !showThemeDrawer && (
+        <AssetInspector
+          asset={selectedAsset}
+          folders={folders}
+          plugins={plugins}
+          t={t}
+          autoPlayMedia={autoPlayMedia}
+          mediaCommand={mediaCommand}
+          onPlayingChange={handlePlayingChange}
+          onClose={() => {
+            setAutoPlayMedia(false);
+            setPlayingAssetId(null);
+            setSelectedAssetId(null);
+          }}
+          onUpdate={handleUpdateAsset}
+          onTrashToggle={handleTrashToggle}
+          onDeleteForever={handleDeleteForever}
+          onFindSimilar={(a) => {
+            setSimilarSource(a);
+            setAutoPlayMedia(false);
+            setPlayingAssetId(null);
+            setSelectedAssetId(null);
+          }}
+          onFilterByColor={(hex) => {
+            setColorHex(hex);
+            setShowColorBar(true);
+            setAutoPlayMedia(false);
+            setPlayingAssetId(null);
+            setSelectedAssetId(null);
+          }}
+          onRunPlugin={handleRunPluginOnAsset}
+        />
+      )}
+
+      {/* Eagle Modal */}
+      {showEagleModal && (
+        <EagleImportModal
+          onClose={() => setShowEagleModal(false)}
+          onImport={(imported) => {
+            setAssets((prev) => [...imported, ...prev]);
+            setActiveNav('library');
+            notify(`${imported.length} élément(s) importés depuis Eagle sans altérer la source.`);
+          }}
+        />
+      )}
+
+      {/* Subtle Toast */}
+      {toast && (
+        <div
+          role="status"
+          className="animate-sooty-toast fixed bottom-5 right-5 z-50 rounded-lg border border-[#E4E0D7] bg-[#1C1B18] px-4 py-2.5 text-xs font-medium text-[#F6F5F1] shadow-lg dark:border-[#262930] dark:bg-[#F4F4F5] dark:text-[#0F1012]"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

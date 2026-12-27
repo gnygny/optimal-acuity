@@ -1,0 +1,287 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-body: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-accent: var(--theme-accent);
+  --color-accent-hover: var(--theme-accent-hover);
+  --color-accent-fg: var(--theme-accent-fg);
+  --color-accent-dark: var(--theme-accent);
+}
+
+@layer base {
+  :root {
+    --theme-accent: #2B5F56;
+    --theme-accent-hover: #224C45;
+    --theme-accent-fg: #FFFFFF;
+    --theme-accent-rgb: 43, 95, 86;
+    --plasma-c1: #9ED2C6;
+    --plasma-c2: #E5D3B3;
+    --plasma-c3: #B6C9C4;
+    --plasma-c4: #D7E5DE;
+    --plasma-opacity: 0.45;
+    --plasma-duration: 26s;
+  }
+
+  html {
+    font-family: var(--font-body);
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    --theme-accent: #6CB3A4;
+    --theme-accent-hover: #84C5B7;
+    --theme-accent-fg: #0F1012;
+    --theme-accent-rgb: 108, 179, 164;
+    --plasma-c1: #1E514A;
+    --plasma-c2: #2B414D;
+    --plasma-c3: #4A4331;
+    --plasma-c4: #143330;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth GPU-composited plasma gradient animations */
+@keyframes plasma-drift-a {
+  0% {
+    transform: translate3d(-8%, -6%, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(14%, 8%, 0) scale(1.16) rotate(14deg);
+  }
+  66% {
+    transform: translate3d(-4%, 14%, 0) scale(0.94) rotate(-8deg);
+  }
+  100% {
+    transform: translate3d(-8%, -6%, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes plasma-drift-b {
+  0% {
+    transform: translate3d(10%, 6%, 0) scale(1.06) rotate(0deg);
+  }
+  35% {
+    transform: translate3d(-12%, -8%, 0) scale(0.92) rotate(-16deg);
+  }
+  70% {
+    transform: translate3d(4%, -14%, 0) scale(1.18) rotate(12deg);
+  }
+  100% {
+    transform: translate3d(10%, 6%, 0) scale(1.06) rotate(0deg);
+  }
+}
+
+@keyframes plasma-drift-c {
+  0% {
+    transform: translate3d(0%, 10%, 0) scale(0.96) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(12%, -10%, 0) scale(1.18) rotate(22deg);
+  }
+  100% {
+    transform: translate3d(0%, 10%, 0) scale(0.96) rotate(0deg);
+  }
+}
+
+@keyframes plasma-drift-d {
+  0% {
+    transform: translate3d(-10%, 2%, 0) scale(1.08) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(8%, 12%, 0) scale(0.9) rotate(-18deg);
+  }
+  100% {
+    transform: translate3d(-10%, 2%, 0) scale(1.08) rotate(0deg);
+  }
+}
+
+@keyframes plasma-prism-spin {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(0deg) scale(1.15);
+  }
+  50% {
+    transform: translate3d(-50%, -50%, 0) rotate(180deg) scale(1.28);
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) rotate(360deg) scale(1.15);
+  }
+}
+
+.plasma-layer-a {
+  animation: plasma-drift-a var(--plasma-duration, 26s) ease-in-out infinite;
+}
+.plasma-layer-b {
+  animation: plasma-drift-b calc(var(--plasma-duration, 26s) * 1.18) ease-in-out infinite;
+}
+.plasma-layer-c {
+  animation: plasma-drift-c calc(var(--plasma-duration, 26s) * 1.35) ease-in-out infinite;
+}
+.plasma-layer-d {
+  animation: plasma-drift-d calc(var(--plasma-duration, 26s) * 0.92) ease-in-out infinite;
+}
+.plasma-prism {
+  animation: plasma-prism-spin calc(var(--plasma-duration, 26s) * 1.65) linear infinite;
+}
+.plasma-paused .plasma-layer-a,
+.plasma-paused .plasma-layer-b,
+.plasma-paused .plasma-layer-c,
+.plasma-paused .plasma-layer-d,
+.plasma-paused .plasma-prism {
+  animation-play-state: paused;
+}
+
+/* Sooty-inspired tactile compositor-only animations */
+@keyframes sooty-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sooty-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sooty-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sooty-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sooty-phrase-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  84% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes sooty-wave-breathe {
+  0%, 100% {
+    transform: scaleY(0.84);
+  }
+  50% {
+    transform: scaleY(1.08);
+  }
+}
+
+@keyframes sooty-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-sooty-card {
+  animation: sooty-card-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sooty-view {
+  animation: sooty-view-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sooty-drawer {
+  animation: sooty-drawer-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sooty-modal {
+  animation: sooty-modal-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sooty-phrase {
+  animation: sooty-phrase-in 3200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sooty-wave {
+  transform-origin: center;
+  animation: sooty-wave-breathe 2400ms ease-in-out infinite;
+}
+
+.animate-sooty-toast {
+  animation: sooty-toast-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
