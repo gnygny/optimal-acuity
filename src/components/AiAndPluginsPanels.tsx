@@ -12,6 +12,7 @@ interface AiPanelProps {
   onApprovePlan: (planId: string) => void;
   onRejectPlan: (planId: string) => void;
   onUndoPlan: (planId: string) => void;
+  embedded?: boolean;
 }
 
 export const AiAssistantPanel: React.FC<AiPanelProps> = ({
@@ -22,6 +23,7 @@ export const AiAssistantPanel: React.FC<AiPanelProps> = ({
   onApprovePlan,
   onRejectPlan,
   onUndoPlan,
+  embedded = false,
 }) => {
   const [prompt, setPrompt] = useState(AI_PRESET_PROMPTS[0].prompt);
 
@@ -33,11 +35,17 @@ export const AiAssistantPanel: React.FC<AiPanelProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8 p-6 lg:p-10">
-      <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-          {t.aiTitle}
-        </h1>
+    <div className={embedded ? 'space-y-6' : 'mx-auto max-w-4xl space-y-8 p-6 lg:p-10'}>
+      <div className="space-y-1.5">
+        {embedded ? (
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.aiTitle}
+          </h2>
+        ) : (
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.aiTitle}
+          </h1>
+        )}
         <p className="max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">{t.aiSubtitle}</p>
       </div>
 
@@ -80,11 +88,11 @@ export const AiAssistantPanel: React.FC<AiPanelProps> = ({
         </h2>
 
         {plans.length === 0 ? (
-          <div className="rounded-lg border border-zinc-200 bg-white px-6 py-10 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:bg-[#14171D] dark:text-zinc-400">
+          <div className="app-card-bg rounded-lg border border-[#E4E0D7]/90 px-6 py-10 text-center text-sm text-zinc-500 dark:border-[#262930]/90 dark:text-zinc-400">
             Aucun plan préparé. Choisissez une action ci-dessus pour inspecter l’impact avant validation.
           </div>
         ) : (
-          <div className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-[#14171D]">
+          <div className="app-card-bg divide-y divide-zinc-200/80 rounded-lg border border-[#E4E0D7]/90 dark:divide-zinc-800/80 dark:border-[#262930]/90">
             {plans.map((plan) => {
               const targetNames = plan.targetIds
                 .map((id) => assets.find((a) => a.id === id)?.name)
@@ -178,6 +186,7 @@ interface PluginsPanelProps {
   t: Translations;
   onToggleInstall: (id: string) => void;
   onRunBatchPlugin: (id: string) => void;
+  embedded?: boolean;
 }
 
 export const PluginsCenterPanel: React.FC<PluginsPanelProps> = ({
@@ -185,17 +194,24 @@ export const PluginsCenterPanel: React.FC<PluginsPanelProps> = ({
   t,
   onToggleInstall,
   onRunBatchPlugin,
+  embedded = false,
 }) => {
   return (
-    <div className="mx-auto max-w-4xl space-y-8 p-6 lg:p-10">
-      <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-          {t.pluginsTitle}
-        </h1>
+    <div className={embedded ? 'space-y-6' : 'mx-auto max-w-4xl space-y-8 p-6 lg:p-10'}>
+      <div className="space-y-1.5">
+        {embedded ? (
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.pluginsTitle}
+          </h2>
+        ) : (
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.pluginsTitle}
+          </h1>
+        )}
         <p className="max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">{t.pluginsSubtitle}</p>
       </div>
 
-      <div className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-[#14171D]">
+      <div className="app-card-bg divide-y divide-zinc-200/80 rounded-lg border border-[#E4E0D7]/90 dark:divide-zinc-800/80 dark:border-[#262930]/90">
         {plugins.map((pl) => (
           <div
             key={pl.id}

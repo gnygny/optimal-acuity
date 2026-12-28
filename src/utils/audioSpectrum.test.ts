@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   binToFrequencyHz,
+  buildCardSpectrumData,
   buildEnvelopeBars,
   computePeakMetrics,
   pointerXToRatio,
@@ -53,4 +54,18 @@ test('computePeakMetrics returns -60 dBFS on silence and reports peak Hz', () =>
   const metrics = computePeakMetrics(tone, 48000);
   assert.ok(metrics.peakHz > 1500 && metrics.peakHz < 2200);
   assert.ok(metrics.dbFs > -40 && metrics.dbFs <= 0);
+});
+
+test('buildCardSpectrumData returns deterministic bounded bars and valid SVG paths', () => {
+  const a = buildCardSpectrumData('rain-on-tin.wav', 52);
+  const b = buildCardSpectrumData('rain-on-tin.wav', 52);
+  const other = buildCardSpectrumData('atelier-drone.flac', 52);
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a.bars, other.bars);
+  assert.equal(a.bars.length, 52);
+  assert.equal(a.peakHolds.length, 52);
+  assert.ok(a.bars.every((v) => v >= 0.1 && v <= 0.96));
+  assert.ok(a.peakHolds.every((v, i) => v >= a.bars[i] && v <= 0.99));
+  assert.ok(a.curvePath.startsWith('M ') && a.curvePath.includes(' Q '));
+  assert.ok(a.areaPath.endsWith(' Z'));
 });

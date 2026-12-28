@@ -90,3 +90,83 @@ export function computePeakMetrics(
   const peakHz = maxVal < 0.03 ? 0 : Math.round((maxIdx / fftBytes.length) * nyquist);
   return { peakHz, dbFs };
 }
+
+export interface CardSpectrumData {
+  bars: number[];
+  peakHolds: number[];
+  curvePath: string;
+  areaPath: string;
+  baselineY: number;
+  viewWidth: number;
+  viewHeight: number;
+}
+
+/**
+ * Generates deterministic, perceptually shaped frequency spectrum geometry
+ * for audio item cards (strong sub/mid energy, articulated harmonics, air roll-off).
+ */
+export function buildCardSpectrumData(
+  seed: string,
+  barCount = 52,
+  viewWidth = 312,
+  viewHeight = 104
+): CardSpectrumData {
+  const safeCount = Math.max(8, Math.floor(barCount));
+  const baselineY = Math.round(viewHeight * 0.72);
+  const maxBarH = baselineY - 12;
+
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const p1 = ((hash & 0xff) / 255) * Math.PI * 2;
+  const p2 = (((hash >> 8) & 0xff) / 255) * Math.PI * 2;
+  const p3 = (((hash >> 16) & 0xff) / 255) * Math.PI * 2;
+
+  const bars: number[] = [];
+  const peakHolds: number[] = [];
+
+  for (let i = 0; i < safeCount; i++) {
+    const u = i / Math.max(1, safeCount - 1);
+    // Natural spectral tilt: rich low-mids tapering smoothly toward 16 kHz
+    const tilt = 0.72 + 0.36 * Math.exp(-Math.pow((u - 0.24) / 0.26, 2)) - 0.34 * Math.pow(u, 1.35);
+    const fundamental = 0.32 + 0.44 * Math.abs(Math.sin(u * 8.2 + p1) * 0.65 + Math.cos(u * 17.5 + p2) * 0.35);
+    const formant = 0.22 * Math.exp(-Math.pow((u - (0.52 + 0.12 * Math.sin(p3))) / 0.14, 2));
+    const ripple = 0.16 * Math.abs(Math.sin(u * 39 + p2 * 1.4));
+    const amp = Math.max(0.1, Math.min(0.96, (fundamental + formant + ripple) * tilt));
+    bars.push(Number(amp.toFixed(3)));
+
+    const capLift = 0.05 + 0.06 * Math.abs(Math.cos(u * 27 + p3));
+    peakHolds.push(Number(Math.min(0.99, amp + capLift).toFixed(3)));
+  }
+
+  // Smooth points along the bar crests using midpoint quadratic Bezier segments
+  const stepX = viewWidth / safeCount;
+  const pts = bars.map((val, i) => ({
+    x: (i + 0.5) * stepX,
+    y: baselineY - val * maxBarH,
+  }));
+
+  let curvePath = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const midX = (pts[i].x + pts[i + 1].x) / 2;
+    const midY = (pts[i].y + pts[i + 1].y) / 2;
+    curvePath += ` Q ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`;
+  }
+  const last = pts[pts.length - 1];
+  curvePath += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+
+  const areaPath = `${curvePath} L ${viewWidth.toFixed(1)} ${baselineY.toFixed(1)} L 0 ${baselineY.toFixed(1)} Z`;
+
+  return {
+    bars,
+    peakHolds,
+    curvePath,
+    areaPath,
+    baselineY,
+    viewWidth,
+    viewHeight,
+  };
+}
+

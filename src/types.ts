@@ -146,13 +146,9 @@ export interface EncryptedVaultEnvelope {
   updatedAt: number;
 }
 
-export type ActiveNavSection =
-  | 'library'
-  | 'ai'
-  | 'plugins'
-  | 'security'
-  | 'architecture'
-  | 'settings';
+export type ActiveNavSection = 'library' | 'settings';
+
+export type SettingsTab = 'general' | 'ai' | 'plugins' | 'security' | 'architecture';
 
 export type LibraryFilterScope =
   | { type: 'all' }

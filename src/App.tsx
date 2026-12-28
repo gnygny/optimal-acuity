@@ -38,6 +38,7 @@ import type {
   LibraryFilterScope,
   LocaleCode,
   PluginItem,
+  SettingsTab,
   SmartFolderItem,
   SortMode,
   TileSize,
@@ -111,6 +112,19 @@ const COLOR_PRESETS = [
   '#383B3D',
   '#2B4C7E',
 ];
+
+const SETTINGS_GENERAL_LABELS: Record<LocaleCode, string> = {
+  fr: 'Général',
+  en: 'General',
+  'zh-CN': '常规',
+  'zh-TW': '一般',
+  ja: '一般',
+  ko: '일반',
+  de: 'Allgemein',
+  es: 'General',
+  'pt-BR': 'Geral',
+  ru: 'Общие',
+};
 
 interface PersistedState {
   assets: AssetItem[];
@@ -244,6 +258,7 @@ export default function App() {
   const [plans, setPlans] = useState<AiPlan[]>(initialState.plans);
 
   const [activeNav, setActiveNav] = useState<ActiveNavSection>('library');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [scope, setScope] = useState<LibraryFilterScope>({ type: 'all' });
   const [formatTab, setFormatTab] = useState<string>('all');
   const [phraseIndex, setPhraseIndex] = useState(0);
@@ -824,7 +839,7 @@ export default function App() {
           className="flex flex-1 flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <div className="relative w-full">
-            <AssetThumbnail asset={asset} aspectClass={aspectClass} />
+            <AssetThumbnail asset={asset} aspectClass={aspectClass} isPlaying={playingAssetId === asset.id} />
             {/* Minimal color swatch bar on non-audio/video assets only */}
             {showPalette && (
               <div
@@ -1027,37 +1042,21 @@ export default function App() {
 
       {/* Primary Workspace Nav */}
       <nav aria-label="Main navigation" className="space-y-0.5">
-        {(
-          [
-            { id: 'library', label: t.navLibrary, icon: Grid },
-            { id: 'ai', label: t.navAi, icon: Sparkles },
-            { id: 'plugins', label: t.navPlugins, icon: Puzzle },
-            { id: 'security', label: t.navSecurity, icon: Shield },
-            { id: 'architecture', label: t.navArchitecture, icon: TerminalSquare },
-            { id: 'settings', label: t.navSettings, icon: Settings },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = activeNav === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setActiveNav(item.id);
-                setMobileMenuOpen(false);
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
-                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveNav('library');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
+            activeNav === 'library'
+              ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+          }`}
+        >
+          <Grid className="h-4 w-4 shrink-0" />
+          <span className="truncate">{t.navLibrary}</span>
+        </button>
       </nav>
 
       {/* Library Filters */}
@@ -1222,29 +1221,47 @@ export default function App() {
         })}
       </div>
 
-      {/* Bottom quick preferences */}
-      <div className="mt-auto flex items-center justify-between gap-2 border-t border-zinc-200 px-2 pt-3 dark:border-zinc-800">
+      {/* Bottom Settings & quick preferences */}
+      <div className="mt-auto space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
         <button
           type="button"
-          onClick={() => setDarkMode((v) => !v)}
-          aria-label={darkMode ? t.lightMode : t.darkMode}
-          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+          onClick={() => {
+            setActiveNav('settings');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
+            activeNav === 'settings'
+              ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+          }`}
         >
-          {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          {darkMode ? t.lightMode : t.darkMode}
+          <Settings className="h-4 w-4 shrink-0" />
+          <span className="truncate">{t.navSettings}</span>
         </button>
-        <select
-          aria-label={t.languageLabel}
-          value={locale}
-          onChange={(e) => setLocale(e.target.value as LocaleCode)}
-          className="rounded-md border border-zinc-200 bg-transparent px-2 py-1 text-xs text-zinc-700 outline-none dark:border-zinc-700 dark:text-zinc-300"
-        >
-          {LOCALE_OPTIONS.map((opt) => (
-            <option key={opt.code} value={opt.code}>
-              {opt.nativeLabel}
-            </option>
-          ))}
-        </select>
+
+        <div className="flex items-center justify-between gap-2 px-2">
+          <button
+            type="button"
+            onClick={() => setDarkMode((v) => !v)}
+            aria-label={darkMode ? t.lightMode : t.darkMode}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+          >
+            {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            {darkMode ? t.lightMode : t.darkMode}
+          </button>
+          <select
+            aria-label={t.languageLabel}
+            value={locale}
+            onChange={(e) => setLocale(e.target.value as LocaleCode)}
+            className="rounded-md border border-zinc-200 bg-transparent px-2 py-1 text-xs text-zinc-700 outline-none dark:border-zinc-700 dark:text-zinc-300"
+          >
+            {LOCALE_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.nativeLabel}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
     </div>
   );
@@ -1708,151 +1725,223 @@ export default function App() {
             </div>
           )}
 
-          {activeNav === 'ai' && (
-            <div className="animate-sooty-view">
-              <AiAssistantPanel
-                assets={assets}
-                plans={plans}
-                t={t}
-                onCreatePlan={handleCreatePlan}
-                onApprovePlan={handleApprovePlan}
-                onRejectPlan={handleRejectPlan}
-                onUndoPlan={handleUndoPlan}
-              />
-            </div>
-          )}
-
-          {activeNav === 'plugins' && (
-            <div className="animate-sooty-view">
-              <PluginsCenterPanel
-                plugins={plugins}
-                t={t}
-                onToggleInstall={handleTogglePlugin}
-                onRunBatchPlugin={handleRunBatchPlugin}
-              />
-            </div>
-          )}
-
-          {activeNav === 'security' && (
-            <div className="animate-sooty-view">
-              <SecurityVaultPanel
-                hasVault={Boolean(envelope)}
-                envelopeMeta={envelope}
-                t={t}
-                onLockWithPassphrase={handleLockWithPassphrase}
-                onExportEncrypted={handleExportEncrypted}
-                onImportEncrypted={handleImportEncrypted}
-              />
-            </div>
-          )}
-
-          {activeNav === 'architecture' && (
-            <div className="animate-sooty-view">
-              <ArchitectureAndTeamPanel t={t} />
-            </div>
-          )}
-
           {activeNav === 'settings' && (
-            <div className="animate-sooty-view mx-auto max-w-4xl space-y-8 p-6 lg:p-10">
-              <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                {t.navSettings}
-              </h1>
+            <div className="animate-sooty-view mx-auto max-w-5xl space-y-6 p-6 lg:p-10">
+              <div className="space-y-4">
+                <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                  {t.navSettings}
+                </h1>
 
-              {/* 40 Color Themes & Plasma Gradient Studio */}
-              <div className="app-card-bg rounded-xl border border-[#E4E0D7]/90 p-5 dark:border-[#262930]/90 sm:p-6">
-                <ThemePanel
-                  themeId={activeTheme.id}
-                  darkMode={darkMode}
-                  plasma={plasma}
-                  transparency={transparency}
-                  locale={locale}
-                  onSelectTheme={setThemeId}
-                  onToggleDarkMode={() => setDarkMode((v) => !v)}
-                  onUpdatePlasma={handleUpdatePlasma}
-                  onUpdateTransparency={handleUpdateTransparency}
-                  onResetAppearance={handleResetAppearance}
-                />
-              </div>
-
-              <UpdatesSettingsCard
-                result={updateResult}
-                checking={checkingUpdate}
-                prefs={updaterPrefs}
-                locale={locale}
-                onCheckNow={() => void runUpdateCheck(true)}
-                onToggleAutoCheck={(autoCheck) =>
-                  setUpdaterPrefs((prev) => ({ ...prev, autoCheck }))
-                }
-                onOpenModal={() => setShowUpdateModal(true)}
-              />
-
-              <div className="app-card-bg divide-y divide-zinc-200/80 rounded-lg border border-zinc-200/80 dark:divide-zinc-800/80 dark:border-zinc-800/80">
-                <div className="flex items-center justify-between p-5">
-                  <div>
-                    <div className="text-sm font-medium">{t.languageLabel}</div>
-                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                      10 langues, changement immédiat
-                    </div>
-                  </div>
-                  <select
-                    aria-label="Select application language"
-                    value={locale}
-                    onChange={(e) => setLocale(e.target.value as LocaleCode)}
-                    className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
-                  >
-                    {LOCALE_OPTIONS.map((opt) => (
-                      <option key={opt.code} value={opt.code}>
-                        {opt.nativeLabel}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between p-5">
-                  <div>
-                    <div className="text-sm font-medium">Taille de la grille</div>
-                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Densité des vignettes
-                    </div>
-                  </div>
-                  <select
-                    aria-label="Grid density"
-                    value={displayPrefs.tileSize}
-                    onChange={(e) => handleUpdateDisplayPrefs({ tileSize: e.target.value as TileSize })}
-                    className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
-                  >
-                    <option value="compact">Compacte</option>
-                    <option value="normal">Standard</option>
-                    <option value="large">Grande</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between p-5">
-                  <div>
-                    <div className="text-sm font-medium">Réinitialiser les données de démo</div>
-                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Restaure la bibliothèque initiale
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAssets(SEED_ASSETS);
-                      setFolders(SEED_FOLDERS);
-                      setSmartFolders(SEED_SMART_FOLDERS);
-                      setPlugins(SEED_PLUGINS);
-                      setPlans([]);
-                      setSearchQuery('');
-                      setColorHex(null);
-                      setSimilarSource(null);
-                      notify('Bibliothèque de démonstration restaurée.');
-                    }}
-                    className="rounded-md border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                  >
-                    Restaurer
-                  </button>
+                <div
+                  role="tablist"
+                  aria-label={t.navSettings}
+                  className="flex items-center gap-1 overflow-x-auto border-b border-[#E4E0D7] pb-2 dark:border-[#262930]"
+                >
+                  {(
+                    [
+                      { id: 'general', label: SETTINGS_GENERAL_LABELS[locale], icon: Settings },
+                      { id: 'ai', label: t.navAi, icon: Sparkles },
+                      { id: 'plugins', label: t.navPlugins, icon: Puzzle },
+                      { id: 'security', label: t.navSecurity, icon: Shield },
+                      { id: 'architecture', label: t.navArchitecture, icon: TerminalSquare },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = settingsTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        id={`settings-tab-${tab.id}`}
+                        aria-selected={active}
+                        aria-controls={`settings-panel-${tab.id}`}
+                        onClick={() => setSettingsTab(tab.id)}
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-accent text-accent-fg shadow-sm'
+                            : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              {settingsTab === 'general' && (
+                <div
+                  role="tabpanel"
+                  id="settings-panel-general"
+                  aria-labelledby="settings-tab-general"
+                  className="animate-sooty-view space-y-6"
+                >
+                  {/* 40 Color Themes & Plasma Gradient Studio */}
+                  <div className="app-card-bg rounded-xl border border-[#E4E0D7]/90 p-5 dark:border-[#262930]/90 sm:p-6">
+                    <ThemePanel
+                      themeId={activeTheme.id}
+                      darkMode={darkMode}
+                      plasma={plasma}
+                      transparency={transparency}
+                      locale={locale}
+                      onSelectTheme={setThemeId}
+                      onToggleDarkMode={() => setDarkMode((v) => !v)}
+                      onUpdatePlasma={handleUpdatePlasma}
+                      onUpdateTransparency={handleUpdateTransparency}
+                      onResetAppearance={handleResetAppearance}
+                    />
+                  </div>
+
+                  <UpdatesSettingsCard
+                    result={updateResult}
+                    checking={checkingUpdate}
+                    prefs={updaterPrefs}
+                    locale={locale}
+                    onCheckNow={() => void runUpdateCheck(true)}
+                    onToggleAutoCheck={(autoCheck) =>
+                      setUpdaterPrefs((prev) => ({ ...prev, autoCheck }))
+                    }
+                    onOpenModal={() => setShowUpdateModal(true)}
+                  />
+
+                  <div className="app-card-bg divide-y divide-zinc-200/80 rounded-lg border border-zinc-200/80 dark:divide-zinc-800/80 dark:border-zinc-800/80">
+                    <div className="flex items-center justify-between p-5">
+                      <div>
+                        <div className="text-sm font-medium">{t.languageLabel}</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                          10 langues, changement immédiat
+                        </div>
+                      </div>
+                      <select
+                        aria-label="Select application language"
+                        value={locale}
+                        onChange={(e) => setLocale(e.target.value as LocaleCode)}
+                        className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
+                      >
+                        {LOCALE_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.nativeLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between p-5">
+                      <div>
+                        <div className="text-sm font-medium">Taille de la grille</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Densité des vignettes
+                        </div>
+                      </div>
+                      <select
+                        aria-label="Grid density"
+                        value={displayPrefs.tileSize}
+                        onChange={(e) => handleUpdateDisplayPrefs({ tileSize: e.target.value as TileSize })}
+                        className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
+                      >
+                        <option value="compact">Compacte</option>
+                        <option value="normal">Standard</option>
+                        <option value="large">Grande</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between p-5">
+                      <div>
+                        <div className="text-sm font-medium">Réinitialiser les données de démo</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Restaure la bibliothèque initiale
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssets(SEED_ASSETS);
+                          setFolders(SEED_FOLDERS);
+                          setSmartFolders(SEED_SMART_FOLDERS);
+                          setPlugins(SEED_PLUGINS);
+                          setPlans([]);
+                          setSearchQuery('');
+                          setColorHex(null);
+                          setSimilarSource(null);
+                          notify('Bibliothèque de démonstration restaurée.');
+                        }}
+                        className="rounded-md border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                      >
+                        Restaurer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {settingsTab === 'ai' && (
+                <div
+                  role="tabpanel"
+                  id="settings-panel-ai"
+                  aria-labelledby="settings-tab-ai"
+                  className="animate-sooty-view"
+                >
+                  <AiAssistantPanel
+                    embedded
+                    assets={assets}
+                    plans={plans}
+                    t={t}
+                    onCreatePlan={handleCreatePlan}
+                    onApprovePlan={handleApprovePlan}
+                    onRejectPlan={handleRejectPlan}
+                    onUndoPlan={handleUndoPlan}
+                  />
+                </div>
+              )}
+
+              {settingsTab === 'plugins' && (
+                <div
+                  role="tabpanel"
+                  id="settings-panel-plugins"
+                  aria-labelledby="settings-tab-plugins"
+                  className="animate-sooty-view"
+                >
+                  <PluginsCenterPanel
+                    embedded
+                    plugins={plugins}
+                    t={t}
+                    onToggleInstall={handleTogglePlugin}
+                    onRunBatchPlugin={handleRunBatchPlugin}
+                  />
+                </div>
+              )}
+
+              {settingsTab === 'security' && (
+                <div
+                  role="tabpanel"
+                  id="settings-panel-security"
+                  aria-labelledby="settings-tab-security"
+                  className="animate-sooty-view"
+                >
+                  <SecurityVaultPanel
+                    embedded
+                    hasVault={Boolean(envelope)}
+                    envelopeMeta={envelope}
+                    t={t}
+                    onLockWithPassphrase={handleLockWithPassphrase}
+                    onExportEncrypted={handleExportEncrypted}
+                    onImportEncrypted={handleImportEncrypted}
+                  />
+                </div>
+              )}
+
+              {settingsTab === 'architecture' && (
+                <div
+                  role="tabpanel"
+                  id="settings-panel-architecture"
+                  aria-labelledby="settings-tab-architecture"
+                  className="animate-sooty-view"
+                >
+                  <ArchitectureAndTeamPanel embedded t={t} />
+                </div>
+              )}
             </div>
           )}
         </main>
@@ -2004,7 +2093,11 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="animate-sooty-toast fixed bottom-5 right-5 z-50 rounded-lg border border-[#E4E0D7] bg-[#1C1B18] px-4 py-2.5 text-xs font-medium text-[#F6F5F1] shadow-lg dark:border-[#262930] dark:bg-[#F4F4F5] dark:text-[#0F1012]"
+          className={`animate-sooty-toast fixed right-5 z-50 rounded-lg border border-[#E4E0D7] bg-[#1C1B18] px-4 py-2.5 text-xs font-medium text-[#F6F5F1] shadow-lg dark:border-[#262930] dark:bg-[#F4F4F5] dark:text-[#0F1012] ${
+            updateResult?.status === 'update_available' && !bannerSnoozed && !showUpdateModal
+              ? 'bottom-28'
+              : 'bottom-5'
+          }`}
         >
           {toast}
         </div>

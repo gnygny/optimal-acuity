@@ -11,6 +11,7 @@ interface SecurityPanelProps {
   onLockWithPassphrase: (passphrase: string) => Promise<void>;
   onExportEncrypted: (passphrase: string) => Promise<EncryptedVaultEnvelope>;
   onImportEncrypted: (envelope: EncryptedVaultEnvelope, passphrase: string) => Promise<void>;
+  embedded?: boolean;
 }
 
 export const SecurityVaultPanel: React.FC<SecurityPanelProps> = ({
@@ -20,6 +21,7 @@ export const SecurityVaultPanel: React.FC<SecurityPanelProps> = ({
   onLockWithPassphrase,
   onExportEncrypted,
   onImportEncrypted,
+  embedded = false,
 }) => {
   const [passphrase, setPassphrase] = useState('');
   const [importPass, setImportPass] = useState('');
@@ -98,16 +100,22 @@ export const SecurityVaultPanel: React.FC<SecurityPanelProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8 p-6 lg:p-10">
-      <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-          {t.securityTitle}
-        </h1>
+    <div className={embedded ? 'space-y-6' : 'mx-auto max-w-4xl space-y-8 p-6 lg:p-10'}>
+      <div className="space-y-1.5">
+        {embedded ? (
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.securityTitle}
+          </h2>
+        ) : (
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.securityTitle}
+          </h1>
+        )}
         <p className="max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">{t.securitySubtitle}</p>
       </div>
 
       {/* Encrypt & Lock */}
-      <section className="rounded-lg border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-[#14171D]">
+      <section className="app-card-bg rounded-lg border border-[#E4E0D7]/90 p-6 dark:border-[#262930]/90">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -309,7 +317,10 @@ multi-format preview, Eagle import, AI approval flow, and a ready-to-compile Rus
   },
 ];
 
-export const ArchitectureAndTeamPanel: React.FC<{ t: Translations }> = ({ t }) => {
+export const ArchitectureAndTeamPanel: React.FC<{ t: Translations; embedded?: boolean }> = ({
+  t,
+  embedded = false,
+}) => {
   const [activePath, setActivePath] = useState(ARCH_FILES[0].path);
   const [copied, setCopied] = useState(false);
   const current = ARCH_FILES.find((f) => f.path === activePath) ?? ARCH_FILES[0];
@@ -321,16 +332,22 @@ export const ArchitectureAndTeamPanel: React.FC<{ t: Translations }> = ({ t }) =
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6 lg:p-10">
-      <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-          {t.archTitle}
-        </h1>
+    <div className={embedded ? 'space-y-6' : 'mx-auto max-w-5xl space-y-6 p-6 lg:p-10'}>
+      <div className="space-y-1.5">
+        {embedded ? (
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.archTitle}
+          </h2>
+        ) : (
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {t.archTitle}
+          </h1>
+        )}
         <p className="max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{t.archSubtitle}</p>
       </div>
 
       {/* Honest Container Note */}
-      <div className="rounded-lg border border-zinc-200 bg-white px-5 py-4 text-xs leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-[#14171D] dark:text-zinc-400">
+      <div className="app-card-bg rounded-lg border border-[#E4E0D7]/90 px-5 py-4 text-xs leading-relaxed text-zinc-600 dark:border-[#262930]/90 dark:text-zinc-400">
         <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
           Transparence d’exécution (BUILD MODE) :
         </strong>{' '}
@@ -372,7 +389,7 @@ export const ArchitectureAndTeamPanel: React.FC<{ t: Translations }> = ({ t }) =
       </div>
 
       {/* 5-Line Team Report Summary */}
-      <div className="rounded-lg border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-[#14171D]">
+      <div className="app-card-bg rounded-lg border border-[#E4E0D7]/90 p-5 dark:border-[#262930]/90">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
           Rapport d’équipe (5 lignes — sans remplissage)
         </h2>
