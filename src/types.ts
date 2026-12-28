@@ -163,5 +163,16 @@ export type LibraryFilterScope =
   | { type: 'folder'; id: string }
   | { type: 'smart'; id: string };
 
-export type ViewLayout = 'grid' | 'masonry' | 'table';
+export type ViewLayout = 'grid' | 'masonry' | 'contact' | 'table' | 'timeline';
 export type SortMode = 'recent' | 'rating' | 'size' | 'name' | 'color';
+export type TileSize = 'compact' | 'normal' | 'large';
+export type CardAspectMode = 'auto' | '4/3' | '1/1' | '16/10';
+
+export interface LibraryDisplayPrefs {
+  tileSize: TileSize;
+  aspect: CardAspectMode;
+  showCaptions: boolean;
+  showMeta: boolean;
+  showTags: boolean;
+  showPalette: boolean;
+}

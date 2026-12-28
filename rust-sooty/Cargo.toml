@@ -23,6 +23,11 @@ thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
+# Transitive dep chain: gpui 0.2 -> gpui_http_client -> zed-async-tar -> xattr 0.2.3
+# xattr 0.2.3 references ::libc::ENOATTR on Linux, which was removed in libc 0.2.190+.
+[target.'cfg(unix)'.dependencies]
+libc = ">=0.2.170, <=0.2.189"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

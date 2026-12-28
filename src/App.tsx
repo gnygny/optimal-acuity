@@ -7,8 +7,8 @@ import {
   FolderPlus,
   Grid,
   Inbox,
-  LayoutList,
   Lock,
+  Maximize2,
   Menu,
   Moon,
   Palette,
@@ -34,11 +34,13 @@ import type {
   AssetItem,
   EncryptedVaultEnvelope,
   FolderItem,
+  LibraryDisplayPrefs,
   LibraryFilterScope,
   LocaleCode,
   PluginItem,
   SmartFolderItem,
   SortMode,
+  TileSize,
   ViewLayout,
 } from './types';
 import { SEED_ASSETS, SEED_FOLDERS, SEED_PLUGINS, SEED_SMART_FOLDERS } from './data/seedLibrary';
@@ -61,6 +63,19 @@ import { SecurityVaultPanel, ArchitectureAndTeamPanel } from './components/Secur
 import { EagleImportModal } from './components/EagleImportModal';
 import { PlasmaBackground } from './components/PlasmaBackground';
 import { ThemePanel } from './components/ThemePanel';
+import { UpdateBanner, UpdateModal, UpdatesSettingsCard } from './components/UpdateModal';
+import { LibraryDisplayBar } from './components/LibraryDisplayBar';
+import { LightboxModal } from './components/LightboxModal';
+import {
+  DEFAULT_DISPLAY_PREFS,
+  getAssetAspectClass,
+  getGridColumnsClass,
+  getMasonryColumnsClass,
+  groupAssetsByTimeline,
+  resolveLayout,
+  sanitizeDisplayPrefs,
+  shouldShowCardPalette,
+} from './utils/libraryDisplay';
 import {
   DEFAULT_PLASMA_SETTINGS,
   DEFAULT_THEME_ID,
@@ -72,6 +87,15 @@ import {
   type PlasmaSettings,
   type TransparencySettings,
 } from './utils/themes';
+import {
+  AUTO_CHECK_INTERVAL_MS,
+  DEFAULT_UPDATER_PREFS,
+  UPDATER_STORAGE_KEY,
+  checkForGitHubUpdates,
+  sanitizeUpdaterPrefs,
+  type UpdateCheckResult,
+  type UpdaterPrefs,
+} from './utils/updater';
 
 const STORAGE_KEY_STATE = 'sooty_vault_state_v1';
 const STORAGE_KEY_ENVELOPE = 'sooty_vault_encrypted_v1';
@@ -103,6 +127,7 @@ function loadInitialPrefs(): {
   themeId: string;
   plasma: PlasmaSettings;
   transparency: TransparencySettings;
+  displayPrefs: LibraryDisplayPrefs;
 } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PREFS);
@@ -111,10 +136,11 @@ function loadInitialPrefs(): {
       return {
         darkMode: Boolean(parsed.darkMode),
         locale: parsed.locale in I18N ? (parsed.locale as LocaleCode) : 'fr',
-        layout: ['grid', 'masonry', 'table'].includes(parsed.layout) ? (parsed.layout as ViewLayout) : 'masonry',
+        layout: resolveLayout(parsed.layout),
         themeId: typeof parsed.themeId === 'string' ? getThemeById(parsed.themeId).id : DEFAULT_THEME_ID,
         plasma: sanitizePlasmaSettings(parsed.plasma),
         transparency: sanitizeTransparencySettings(parsed.transparency),
+        displayPrefs: sanitizeDisplayPrefs(parsed.displayPrefs),
       };
     }
   } catch {
@@ -127,6 +153,7 @@ function loadInitialPrefs(): {
     themeId: DEFAULT_THEME_ID,
     plasma: { ...DEFAULT_PLASMA_SETTINGS },
     transparency: { ...DEFAULT_TRANSPARENCY_SETTINGS },
+    displayPrefs: { ...DEFAULT_DISPLAY_PREFS },
   };
 }
 
@@ -164,6 +191,16 @@ function loadStoredEnvelope(): EncryptedVaultEnvelope | null {
   }
 }
 
+function loadInitialUpdaterPrefs(): UpdaterPrefs {
+  try {
+    const raw = localStorage.getItem(UPDATER_STORAGE_KEY);
+    if (raw) return sanitizeUpdaterPrefs(JSON.parse(raw));
+  } catch {
+    // ignore storage errors
+  }
+  return { ...DEFAULT_UPDATER_PREFS };
+}
+
 export default function App() {
   const initialPrefs = useMemo(loadInitialPrefs, []);
   const initialState = useMemo(loadInitialState, []);
@@ -175,8 +212,17 @@ export default function App() {
   const [plasma, setPlasma] = useState<PlasmaSettings>(initialPrefs.plasma);
   const [transparency, setTransparency] = useState<TransparencySettings>(initialPrefs.transparency);
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
+  const [updaterPrefs, setUpdaterPrefs] = useState<UpdaterPrefs>(loadInitialUpdaterPrefs);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [bannerSnoozed, setBannerSnoozed] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('recent');
-  const [tileSize, setTileSize] = useState<'compact' | 'normal' | 'large'>('normal');
+  const [displayPrefs, setDisplayPrefs] = useState<LibraryDisplayPrefs>(initialPrefs.displayPrefs);
+  const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const handleUpdateDisplayPrefs = useCallback((patch: Partial<LibraryDisplayPrefs>) => {
+    setDisplayPrefs((prev) => sanitizeDisplayPrefs({ ...prev, ...patch }));
+  }, []);
 
   const activeTheme = useMemo(() => getThemeById(themeId), [themeId]);
   const handleUpdatePlasma = useCallback((patch: Partial<PlasmaSettings>) => {
@@ -282,12 +328,74 @@ export default function App() {
     try {
       localStorage.setItem(
         STORAGE_KEY_PREFS,
-        JSON.stringify({ darkMode, locale, layout, themeId: activeTheme.id, plasma, transparency })
+        JSON.stringify({
+          darkMode,
+          locale,
+          layout,
+          themeId: activeTheme.id,
+          plasma,
+          transparency,
+          displayPrefs,
+        })
       );
     } catch {
       // ignore
     }
-  }, [darkMode, locale, layout, activeTheme, plasma, transparency]);
+  }, [darkMode, locale, layout, activeTheme, plasma, transparency, displayPrefs]);
+
+  // Persist updater preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem(UPDATER_STORAGE_KEY, JSON.stringify(updaterPrefs));
+    } catch {
+      // ignore
+    }
+  }, [updaterPrefs]);
+
+  const runUpdateCheck = useCallback(
+    async (manual = false) => {
+      setCheckingUpdate(true);
+      try {
+        const res = await checkForGitHubUpdates({
+          currentVersionKey: updaterPrefs.installedVersionKey,
+          dismissedVersionKey: manual ? null : updaterPrefs.dismissedVersionKey,
+        });
+        setUpdateResult(res);
+        setUpdaterPrefs((prev) => ({ ...prev, lastCheckedAt: res.checkedAt }));
+        if (manual) {
+          setBannerSnoozed(false);
+          if (res.status === 'update_available' && res.latest) {
+            setShowUpdateModal(true);
+          } else if (res.status === 'up_to_date' && res.latest) {
+            notify(`optimal acuity est à jour (${res.latest.label}).`);
+          } else if (res.status === 'no_build') {
+            notify(
+              res.latestAttempt
+                ? `Aucun build vert sur GitHub Actions (dernier run #${res.latestAttempt.runNumber} : ${res.latestAttempt.conclusion ?? res.latestAttempt.status}).`
+                : 'Aucun build vert trouvé sur GitHub Actions.'
+            );
+          } else {
+            notify('Impossible de vérifier les mises à jour pour le moment.');
+          }
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [updaterPrefs.installedVersionKey, updaterPrefs.dismissedVersionKey]
+  );
+
+  // Automatic check against GitHub Actions (throttled to respect API rate limits)
+  useEffect(() => {
+    if (!updaterPrefs.autoCheck) return;
+    if (Date.now() - updaterPrefs.lastCheckedAt < AUTO_CHECK_INTERVAL_MS) return;
+    const timer = window.setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+    // Run once on mount when autoCheck is enabled
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Persist plaintext only when unlocked and no active sealed lock screen is engaged
   useEffect(() => {
@@ -678,12 +786,165 @@ export default function App() {
     }
   }, [scope, folders, smartFolders, similarSource, t]);
 
-  const gridColsClass =
-    tileSize === 'compact'
-      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6'
-      : tileSize === 'large'
-        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
+  const gridColsClass = getGridColumnsClass(layout, displayPrefs.tileSize);
+  const masonryColsClass = getMasonryColumnsClass(displayPrefs.tileSize);
+  const timelineGroups = useMemo(
+    () => (layout === 'timeline' ? groupAssetsByTimeline(filteredAssets, locale) : []),
+    [layout, filteredAssets, locale]
+  );
+
+  const renderAssetCard = (asset: AssetItem, idx: number, inMasonry = false) => {
+    const isSelected = asset.id === selectedAssetId;
+    const isDup = duplicateIds.has(asset.id);
+    const isPlayable = asset.kind === 'audio' || asset.kind === 'video';
+    const isContact = layout === 'contact';
+    const aspectClass = getAssetAspectClass(asset, layout, displayPrefs.aspect);
+    const showPalette = shouldShowCardPalette(asset, displayPrefs.showPalette);
+    const hasFooter = !isContact && (displayPrefs.showCaptions || displayPrefs.showMeta || (displayPrefs.showTags && asset.tags.length > 0));
+
+    return (
+      <div
+        key={asset.id}
+        style={{ animationDelay: `${Math.min(idx, 10) * 28}ms` }}
+        className={`animate-sooty-card app-card-bg group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.06] dark:hover:shadow-black/35 ${
+          inMasonry ? 'mb-4 break-inside-avoid' : ''
+        } ${
+          isSelected
+            ? 'border-accent ring-1 ring-accent'
+            : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (selectedAssetId !== asset.id) setAutoPlayMedia(false);
+            setShowThemeDrawer(false);
+            setSelectedAssetId(asset.id);
+          }}
+          className="flex flex-1 flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <div className="relative w-full">
+            <AssetThumbnail asset={asset} aspectClass={aspectClass} />
+            {/* Minimal color swatch bar on non-audio/video assets only */}
+            {showPalette && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 flex h-[3px] overflow-hidden opacity-85 transition-opacity group-hover:opacity-100"
+              >
+                {asset.colors.slice(0, 5).map((sw, sIdx) => (
+                  <span
+                    key={`${sw.hex}-${sIdx}`}
+                    style={{ backgroundColor: sw.hex, flexGrow: Math.max(1, sw.coverage) }}
+                  />
+                ))}
+              </div>
+            )}
+            {/* Hover caption overlay for Contact Sheet and pure Showcase mode */}
+            {(isContact || !hasFooter) && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-2.5 pb-2 pt-8 text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                <span className="truncate text-[11px] font-medium">{asset.name}</span>
+                {asset.rating > 0 && (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums">
+                    <Star className="h-2.5 w-2.5 fill-accent text-accent" />
+                    {asset.rating}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {hasFooter && (
+            <div className="w-full space-y-1.5 p-3">
+              {displayPrefs.showCaptions && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                    {asset.name}
+                  </span>
+                  {displayPrefs.showMeta && asset.rating > 0 && (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
+                      <Star className="h-3 w-3 fill-accent text-accent" />
+                      {asset.rating}
+                    </span>
+                  )}
+                </div>
+              )}
+              {displayPrefs.showMeta && (
+                <div className="flex items-center gap-1.5 overflow-hidden text-[11px] font-mono tabular-nums text-[#6B675E] dark:text-zinc-400">
+                  <span className="shrink-0 uppercase">{asset.ext}</span>
+                  <span aria-hidden="true" className="shrink-0">·</span>
+                  <span className="shrink-0 whitespace-nowrap">{formatBytes(asset.sizeBytes)}</span>
+                  {asset.width && asset.height && !isDup && (
+                    <>
+                      <span aria-hidden="true" className="hidden shrink-0 xl:inline">·</span>
+                      <span className="hidden truncate xl:inline">
+                        {asset.width}×{asset.height}
+                      </span>
+                    </>
+                  )}
+                  {isDup && (
+                    <>
+                      <span aria-hidden="true" className="shrink-0">·</span>
+                      <span className="truncate text-amber-700 dark:text-amber-400">doublon</span>
+                    </>
+                  )}
+                </div>
+              )}
+              {displayPrefs.showTags && asset.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {asset.tags.slice(0, 3).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded bg-zinc-200/65 px-1.5 py-0.5 text-[10px] text-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </button>
+
+        {/* Quick actions overlay */}
+        <div className="absolute right-2 top-2 flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={locale === 'fr' ? `Agrandir ${asset.name}` : `Quick view ${asset.name}`}
+            title={locale === 'fr' ? 'Aperçu rapide' : 'Quick preview'}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxAssetId(asset.id);
+            }}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white opacity-0 backdrop-blur-sm transition-all duration-150 hover:scale-105 hover:bg-black/75 focus:opacity-100 group-hover:opacity-100"
+          >
+            <Maximize2 className="h-3 w-3" />
+          </button>
+          {isPlayable && (
+            <button
+              type="button"
+              aria-label={playingAssetId === asset.id ? `Stop ${asset.name}` : `Play ${asset.name}`}
+              aria-pressed={playingAssetId === asset.id}
+              onClick={() => {
+                setShowThemeDrawer(false);
+                handleToggleQuickPlay(asset.id);
+              }}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-sm transition-all duration-150 hover:scale-105 ${
+                playingAssetId === asset.id
+                  ? 'bg-accent text-accent-fg'
+                  : 'bg-black/55 text-white hover:bg-accent hover:text-accent-fg'
+              }`}
+              title={playingAssetId === asset.id ? `Arrêter ${asset.name}` : `Lire ${asset.name}`}
+            >
+              {playingAssetId === asset.id ? (
+                <Square className="h-3 w-3 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   // Zero-knowledge Lock Screen
   if (isLocked) {
@@ -1229,31 +1490,13 @@ export default function App() {
                     <option value="color">{t.sortColor}</option>
                   </select>
 
-                  <div className="inline-flex rounded-md border border-zinc-200/80 bg-white/82 p-0.5 dark:border-zinc-800/80 dark:bg-[#14171D]/78">
-                    {(
-                      [
-                        { id: 'masonry', label: 'Masonry', icon: Grid },
-                        { id: 'table', label: 'Table', icon: LayoutList },
-                      ] as const
-                    ).map((m) => {
-                      const Icon = m.icon;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          aria-label={`View as ${m.label}`}
-                          onClick={() => setLayout(m.id)}
-                          className={`rounded p-1.5 transition-colors ${
-                            layout === m.id
-                              ? 'bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
-                              : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
-                          }`}
-                        >
-                          <Icon className="h-3.5 w-3.5" />
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <LibraryDisplayBar
+                    layout={layout}
+                    displayPrefs={displayPrefs}
+                    locale={locale}
+                    onChangeLayout={setLayout}
+                    onUpdateDisplayPrefs={handleUpdateDisplayPrefs}
+                  />
                 </div>
               </div>
 
@@ -1325,147 +1568,141 @@ export default function App() {
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-zinc-200/80 bg-zinc-50/70 text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-900/50 dark:text-zinc-400">
                       <tr>
-                        <th className="px-4 py-2.5 font-medium">Nom</th>
+                        <th className="px-4 py-2.5 font-medium">{locale === 'fr' ? 'Nom' : 'Name'}</th>
+                        <th className="hidden px-4 py-2.5 font-medium md:table-cell">{locale === 'fr' ? 'Dossier' : 'Folder'}</th>
                         <th className="px-4 py-2.5 font-medium">Format</th>
-                        <th className="px-4 py-2.5 font-medium">Tags</th>
-                        <th className="px-4 py-2.5 font-medium text-right">Note</th>
-                        <th className="px-4 py-2.5 font-medium text-right">Taille</th>
+                        <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Palette</th>
+                        <th className="hidden px-4 py-2.5 font-medium sm:table-cell">Tags</th>
+                        <th className="px-4 py-2.5 font-medium text-right">{locale === 'fr' ? 'Note' : 'Rating'}</th>
+                        <th className="px-4 py-2.5 font-medium text-right">{locale === 'fr' ? 'Taille' : 'Size'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100/80 dark:divide-zinc-800/70">
-                      {filteredAssets.map((a) => (
-                        <tr
-                          key={a.id}
-                          onClick={() => {
-                            if (selectedAssetId !== a.id) setAutoPlayMedia(false);
-                            setShowThemeDrawer(false);
-                            setSelectedAssetId(a.id);
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-900/50"
-                        >
-                          <td className="px-4 py-2.5 font-medium text-zinc-900 dark:text-zinc-100">
-                            <span className="inline-flex items-center gap-2">
-                              {(a.kind === 'audio' || a.kind === 'video') && (
-                                <button
-                                  type="button"
-                                  aria-label={playingAssetId === a.id ? `Stop ${a.name}` : `Play ${a.name}`}
-                                  aria-pressed={playingAssetId === a.id}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setShowThemeDrawer(false);
-                                    handleToggleQuickPlay(a.id);
-                                  }}
-                                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
-                                    playingAssetId === a.id
-                                      ? 'bg-accent text-accent-fg'
-                                      : 'bg-accent/15 text-accent hover:bg-accent hover:text-accent-fg'
-                                  }`}
-                                  title={playingAssetId === a.id ? `Arrêter ${a.name}` : `Lire ${a.name}`}
-                                >
-                                  {playingAssetId === a.id ? (
-                                    <Square className="h-2.5 w-2.5 fill-current" />
+                      {filteredAssets.map((a) => {
+                        const showPalette = shouldShowCardPalette(a, displayPrefs.showPalette);
+                        return (
+                          <tr
+                            key={a.id}
+                            onClick={() => {
+                              if (selectedAssetId !== a.id) setAutoPlayMedia(false);
+                              setShowThemeDrawer(false);
+                              setSelectedAssetId(a.id);
+                            }}
+                            className="cursor-pointer transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-900/50"
+                          >
+                            <td className="px-4 py-2 font-medium text-zinc-900 dark:text-zinc-100">
+                              <span className="inline-flex items-center gap-2.5">
+                                <span className="h-8 w-10 shrink-0 overflow-hidden rounded border border-black/10 bg-zinc-100 dark:border-white/10 dark:bg-zinc-900">
+                                  {a.previewUrl ? (
+                                    <img
+                                      src={a.previewUrl}
+                                      alt=""
+                                      referrerPolicy="no-referrer"
+                                      className="h-full w-full object-cover"
+                                    />
                                   ) : (
-                                    <Play className="ml-0.5 h-3 w-3" />
+                                    <span className="flex h-full w-full items-center justify-center font-mono text-[9px] uppercase text-zinc-400">
+                                      {a.ext}
+                                    </span>
                                   )}
-                                </button>
+                                </span>
+                                {(a.kind === 'audio' || a.kind === 'video') && (
+                                  <button
+                                    type="button"
+                                    aria-label={playingAssetId === a.id ? `Stop ${a.name}` : `Play ${a.name}`}
+                                    aria-pressed={playingAssetId === a.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setShowThemeDrawer(false);
+                                      handleToggleQuickPlay(a.id);
+                                    }}
+                                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
+                                      playingAssetId === a.id
+                                        ? 'bg-accent text-accent-fg'
+                                        : 'bg-accent/15 text-accent hover:bg-accent hover:text-accent-fg'
+                                    }`}
+                                    title={playingAssetId === a.id ? `Arrêter ${a.name}` : `Lire ${a.name}`}
+                                  >
+                                    {playingAssetId === a.id ? (
+                                      <Square className="h-2.5 w-2.5 fill-current" />
+                                    ) : (
+                                      <Play className="ml-0.5 h-3 w-3" />
+                                    )}
+                                  </button>
+                                )}
+                                <span className="max-w-[14rem] truncate">{a.name}</span>
+                              </span>
+                            </td>
+                            <td className="hidden px-4 py-2 text-zinc-500 md:table-cell dark:text-zinc-400">
+                              {a.folderId ? folderNameMap[a.folderId] ?? '—' : t.unsorted}
+                            </td>
+                            <td className="px-4 py-2 font-mono uppercase text-zinc-500 dark:text-zinc-400">
+                              {a.ext}
+                            </td>
+                            <td className="hidden px-4 py-2 lg:table-cell">
+                              {showPalette ? (
+                                <span className="inline-flex items-center -space-x-1">
+                                  {a.colors.slice(0, 4).map((sw, sIdx) => (
+                                    <span
+                                      key={`${sw.hex}-${sIdx}`}
+                                      title={`${sw.hex} · ${sw.coverage}%`}
+                                      style={{ backgroundColor: sw.hex }}
+                                      className="h-4 w-4 rounded-full ring-1 ring-white dark:ring-zinc-900"
+                                    />
+                                  ))}
+                                </span>
+                              ) : (
+                                <span className="text-zinc-400">—</span>
                               )}
-                              <span>{a.name}</span>
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono uppercase text-zinc-500 dark:text-zinc-400">
-                            {a.ext}
-                          </td>
-                          <td className="px-4 py-2.5 text-zinc-500 dark:text-zinc-400">
-                            {a.tags.slice(0, 3).join(' · ') || '—'}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
-                            {a.rating > 0 ? `${a.rating}/5` : '—'}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
-                            {formatBytes(a.sizeBytes)}
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                            <td className="hidden px-4 py-2 text-zinc-500 sm:table-cell dark:text-zinc-400">
+                              {a.tags.slice(0, 3).join(' · ') || '—'}
+                            </td>
+                            <td className="px-4 py-2 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                              {a.rating > 0 ? `${a.rating}/5` : '—'}
+                            </td>
+                            <td className="px-4 py-2 text-right font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
+                              {formatBytes(a.sizeBytes)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
-              ) : (
-                <div className={`grid gap-4 ${gridColsClass}`}>
-                  {filteredAssets.map((asset, idx) => {
-                    const isSelected = asset.id === selectedAssetId;
-                    const isDup = duplicateIds.has(asset.id);
-                    const isPlayable = asset.kind === 'audio' || asset.kind === 'video';
-                    return (
-                      <div
-                        key={asset.id}
-                        style={{ animationDelay: `${Math.min(idx, 10) * 32}ms` }}
-                        className={`animate-sooty-card app-card-bg group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.05] dark:hover:shadow-black/35 ${
-                          isSelected
-                            ? 'border-accent ring-1 ring-accent'
-                            : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (selectedAssetId !== asset.id) setAutoPlayMedia(false);
-                            setShowThemeDrawer(false);
-                            setSelectedAssetId(asset.id);
-                          }}
-                          className="flex flex-1 flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          <AssetThumbnail asset={asset} aspectClass="aspect-[4/3]" />
-                          <div className="w-full space-y-1 p-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                                {asset.name}
-                              </span>
-                              {asset.rating > 0 && (
-                                <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
-                                  <Star className="h-3 w-3 fill-accent text-accent" />
-                                  {asset.rating}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 overflow-hidden text-[11px] font-mono tabular-nums text-[#6B675E] dark:text-zinc-400">
-                              <span className="shrink-0 uppercase">{asset.ext}</span>
-                              <span aria-hidden="true" className="shrink-0">·</span>
-                              <span className="shrink-0 whitespace-nowrap">{formatBytes(asset.sizeBytes)}</span>
-                              {isDup && (
-                                <>
-                                  <span aria-hidden="true" className="shrink-0">·</span>
-                                  <span className="truncate text-amber-700 dark:text-amber-400">doublon</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                        {isPlayable && (
-                          <button
-                            type="button"
-                            aria-label={playingAssetId === asset.id ? `Stop ${asset.name}` : `Play ${asset.name}`}
-                            aria-pressed={playingAssetId === asset.id}
-                            onClick={() => {
-                              setShowThemeDrawer(false);
-                              handleToggleQuickPlay(asset.id);
-                            }}
-                            className={`absolute right-2.5 top-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-sm transition-all duration-150 hover:scale-105 ${
-                              playingAssetId === asset.id
-                                ? 'bg-accent text-accent-fg'
-                                : 'bg-black/55 text-white hover:bg-accent hover:text-accent-fg'
-                            }`}
-                            title={playingAssetId === asset.id ? `Arrêter ${asset.name}` : `Lire ${asset.name}`}
-                          >
-                            {playingAssetId === asset.id ? (
-                              <Square className="h-3 w-3 fill-current" />
-                            ) : (
-                              <Play className="ml-0.5 h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        )}
+              ) : layout === 'masonry' ? (
+                <div
+                  key={`masonry-${displayPrefs.tileSize}-${displayPrefs.aspect}`}
+                  data-testid="library-masonry"
+                  className={`gap-4 ${masonryColsClass}`}
+                >
+                  {filteredAssets.map((asset, idx) => renderAssetCard(asset, idx, true))}
+                </div>
+              ) : layout === 'timeline' ? (
+                <div data-testid="library-timeline" className="space-y-6">
+                  {timelineGroups.map((group) => (
+                    <section key={group.key} className="space-y-3">
+                      <div className="flex items-center gap-3">
+                        <h2 className="text-xs font-semibold tracking-wide text-zinc-700 dark:text-zinc-200">
+                          {group.label}
+                        </h2>
+                        <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                          {group.assets.length}
+                        </span>
+                        <div className="h-px flex-1 bg-[#E4E0D7]/90 dark:bg-[#262930]/90" />
                       </div>
-                    );
-                  })}
+                      <div className={`grid gap-4 ${gridColsClass}`}>
+                        {group.assets.map((asset, idx) => renderAssetCard(asset, idx, false))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  data-testid={layout === 'contact' ? 'library-contact' : 'library-grid'}
+                  className={`grid ${layout === 'contact' ? 'gap-2.5' : 'gap-4'} ${gridColsClass}`}
+                >
+                  {filteredAssets.map((asset, idx) => renderAssetCard(asset, idx, false))}
                 </div>
               )}
             </div>
@@ -1537,6 +1774,18 @@ export default function App() {
                 />
               </div>
 
+              <UpdatesSettingsCard
+                result={updateResult}
+                checking={checkingUpdate}
+                prefs={updaterPrefs}
+                locale={locale}
+                onCheckNow={() => void runUpdateCheck(true)}
+                onToggleAutoCheck={(autoCheck) =>
+                  setUpdaterPrefs((prev) => ({ ...prev, autoCheck }))
+                }
+                onOpenModal={() => setShowUpdateModal(true)}
+              />
+
               <div className="app-card-bg divide-y divide-zinc-200/80 rounded-lg border border-zinc-200/80 dark:divide-zinc-800/80 dark:border-zinc-800/80">
                 <div className="flex items-center justify-between p-5">
                   <div>
@@ -1568,8 +1817,8 @@ export default function App() {
                   </div>
                   <select
                     aria-label="Grid density"
-                    value={tileSize}
-                    onChange={(e) => setTileSize(e.target.value as 'compact' | 'normal' | 'large')}
+                    value={displayPrefs.tileSize}
+                    onChange={(e) => handleUpdateDisplayPrefs({ tileSize: e.target.value as TileSize })}
                     className="rounded-md border border-zinc-200 bg-transparent px-3 py-1.5 text-xs dark:border-zinc-700"
                   >
                     <option value="compact">Compacte</option>
@@ -1684,6 +1933,70 @@ export default function App() {
             setActiveNav('library');
             notify(`${imported.length} élément(s) importés depuis Eagle sans altérer la source.`);
           }}
+        />
+      )}
+
+      {/* Update Prompt Banner */}
+      {updateResult &&
+        updateResult.status === 'update_available' &&
+        !bannerSnoozed &&
+        !showUpdateModal && (
+          <UpdateBanner
+            result={updateResult}
+            locale={locale}
+            onOpenModal={() => setShowUpdateModal(true)}
+            onLater={() => setBannerSnoozed(true)}
+          />
+        )}
+
+      {/* Fluid Linux / Windows Upgrade Modal */}
+      {showUpdateModal && (
+        <UpdateModal
+          result={
+            updateResult ?? {
+              status: 'no_build',
+              currentVersionKey: updaterPrefs.installedVersionKey,
+              latest: null,
+              latestAttempt: null,
+              checkedAt: Date.now(),
+            }
+          }
+          locale={locale}
+          onClose={() => setShowUpdateModal(false)}
+          onMarkInstalled={(versionKey) => {
+            setUpdaterPrefs((prev) => ({
+              ...prev,
+              installedVersionKey: versionKey,
+              dismissedVersionKey: null,
+            }));
+            setUpdateResult((prev) =>
+              prev ? { ...prev, status: 'up_to_date', currentVersionKey: versionKey } : prev
+            );
+            notify('Version marquée comme installée.');
+          }}
+          onSkipVersion={(versionKey) => {
+            setUpdaterPrefs((prev) => ({ ...prev, dismissedVersionKey: versionKey }));
+            setBannerSnoozed(true);
+            notify('Cette version ne sera plus proposée jusqu’au prochain build.');
+          }}
+          onNotify={notify}
+        />
+      )}
+
+      {/* Quick-Preview Lightbox */}
+      {lightboxAssetId && filteredAssets.length > 0 && (
+        <LightboxModal
+          assets={filteredAssets}
+          activeAssetId={lightboxAssetId}
+          playingAssetId={playingAssetId}
+          locale={locale}
+          onSelect={setLightboxAssetId}
+          onClose={() => setLightboxAssetId(null)}
+          onOpenInspector={(id) => {
+            setShowThemeDrawer(false);
+            setSelectedAssetId(id);
+          }}
+          onTogglePlay={handleToggleQuickPlay}
         />
       )}
 

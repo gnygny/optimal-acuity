@@ -47,7 +47,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
   if (asset.kind === 'audio') {
     return (
       <div
-        className={`relative flex w-full flex-col justify-between bg-zinc-100 p-4 dark:bg-zinc-900 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between bg-zinc-100/75 p-4 dark:bg-zinc-900/65 ${aspectClass}`}
       >
         <div className="flex items-center gap-2 pr-10 text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
           <span>{asset.ext.toUpperCase()}</span>
@@ -111,7 +111,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
   if (asset.kind === 'font') {
     return (
       <div
-        className={`relative flex w-full flex-col justify-between bg-white p-4 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between bg-white/75 p-4 text-zinc-900 dark:bg-zinc-900/65 dark:text-zinc-100 ${aspectClass}`}
       >
         <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
           <span>WOFF2</span>
@@ -137,7 +137,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
     const rows = asset.csvRows ?? [];
     return (
       <div
-        className={`relative flex w-full flex-col justify-between overflow-hidden bg-white p-3 text-[10px] font-mono tabular-nums text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between overflow-hidden bg-white/75 p-3 text-[10px] font-mono tabular-nums text-zinc-700 dark:bg-zinc-900/65 dark:text-zinc-300 ${aspectClass}`}
       >
         <div className="flex items-center justify-between border-b border-zinc-200 pb-1.5 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
           <span>D406</span>
@@ -163,7 +163,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
   if (asset.kind === 'pdf') {
     return (
       <div
-        className={`relative flex w-full flex-col justify-between bg-[#F7F6F2] p-4 text-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between bg-[#F7F6F2]/80 p-4 text-zinc-800 dark:bg-zinc-900/65 dark:text-zinc-200 ${aspectClass}`}
       >
         <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">PDF · 3 / 7</div>
         <div className="space-y-1.5 text-[11px] leading-relaxed">
@@ -184,7 +184,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
   if (asset.kind === 'markdown') {
     return (
       <div
-        className={`relative flex w-full flex-col justify-between bg-white p-4 text-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between bg-white/75 p-4 text-zinc-800 dark:bg-zinc-900/65 dark:text-zinc-200 ${aspectClass}`}
       >
         <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
           <span>MD</span>
@@ -204,7 +204,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
   if (asset.kind === 'ebook') {
     return (
       <div
-        className={`relative flex w-full flex-col justify-between bg-[#F4F1EA] p-4 text-zinc-900 dark:bg-[#181A1F] dark:text-zinc-100 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between bg-[#F4F1EA]/82 p-4 text-zinc-900 dark:bg-[#181A1F]/72 dark:text-zinc-100 ${aspectClass}`}
       >
         <div className="flex justify-between text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
           <span>{asset.ebookChapter?.bookTitle ?? 'EPUB'}</span>
@@ -224,7 +224,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
   if (asset.kind === 'web') {
     return (
       <div
-        className={`relative flex w-full flex-col justify-between bg-zinc-50 p-4 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100 ${aspectClass}`}
+        className={`relative flex w-full flex-col justify-between bg-zinc-50/75 p-4 text-zinc-900 dark:bg-zinc-900/65 dark:text-zinc-100 ${aspectClass}`}
       >
         <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
           {asset.webMeta?.domain ?? 'web'}
@@ -244,7 +244,7 @@ export const AssetThumbnail: React.FC<AssetThumbnailProps> = ({ asset, aspectCla
 
   return (
     <div
-      className={`relative flex w-full flex-col items-center justify-center bg-zinc-100 p-4 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400 ${aspectClass}`}
+      className={`relative flex w-full flex-col items-center justify-center bg-zinc-100/75 p-4 text-zinc-500 dark:bg-zinc-900/65 dark:text-zinc-400 ${aspectClass}`}
     >
       <span className="font-mono text-sm uppercase">{asset.ext}</span>
       <span className="mt-1 max-w-full truncate text-xs">{asset.name}</span>

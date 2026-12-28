@@ -173,56 +173,6 @@ export const SecurityVaultPanel: React.FC<SecurityPanelProps> = ({
           </div>
         )}
       </section>
-
-      {/* Honest Web vs Native Rust PQ Comparison */}
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          Matrice cryptographique transparente : Web vs Native Rust
-        </h2>
-        <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-[#14171D]">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Couche</th>
-                <th className="px-4 py-2.5 font-medium">Aperçu Web (actif ici)</th>
-                <th className="px-4 py-2.5 font-medium">Build natif Rust + GPUI (`rust-sooty/`)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
-              <tr>
-                <td className="px-4 py-2.5 font-medium">Échange / encapsulation de clé</td>
-                <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400">Phrase locale (non transmise)</td>
-                <td className="px-4 py-2.5 font-mono">ML-KEM-1024 (FIPS 203) + X25519 hybride</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-medium">Dérivation mot de passe (KDF)</td>
-                <td className="px-4 py-2.5 font-mono">PBKDF2-SHA512 (310 000 itér.)</td>
-                <td className="px-4 py-2.5 font-mono">Argon2id (m=64 MiB, t=3, p=4)</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-medium">Chiffrement des données</td>
-                <td className="px-4 py-2.5 font-mono">AES-256-GCM (IV 96-bit aléatoire)</td>
-                <td className="px-4 py-2.5 font-mono">ChaCha20-Poly1305 / AES-256-GCM + zeroize</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-medium">Stockage local</td>
-                <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400">Enveloppe localStorage / export .sootyvault</td>
-                <td className="px-4 py-2.5 font-mono">SQLite (WAL) chiffré par page (AEAD)</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-medium">Intégrité & signatures</td>
-                <td className="px-4 py-2.5 font-mono">SHA-256 par enveloppe et fichier</td>
-                <td className="px-4 py-2.5 font-mono">SHA-512 + ML-DSA-87 (FIPS 204)</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-medium">Runtime & mémoire</td>
-                <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400">Node 22 + React 19 (sans Electron)</td>
-                <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400">Rust natif + GPUI (Windows & Linux)</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
     </div>
   );
 };
