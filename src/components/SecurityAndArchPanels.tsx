@@ -233,7 +233,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy, rustfmt }
-      - run: sudo apt-get update && sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
       - run: cargo fmt --manifest-path rust-sooty/Cargo.toml -- --check
       - run: cargo clippy --manifest-path rust-sooty/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path rust-sooty/Cargo.toml --all-targets
@@ -255,7 +255,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: \${{ matrix.target }} }
       - if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
       - run: cargo build --release --manifest-path rust-sooty/Cargo.toml --target \${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:

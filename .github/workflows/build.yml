@@ -20,7 +20,7 @@ jobs:
       - name: Install Linux GPUI dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
+          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
       - name: Format check
         run: cargo fmt --manifest-path rust-sooty/Cargo.toml -- --check
       - name: Clippy strict lint
@@ -50,7 +50,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
+          sudo apt-get install -y libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libwayland-dev libvulkan-dev pkg-config
       - name: Build release binary
         run: cargo build --release --manifest-path rust-sooty/Cargo.toml --target ${{ matrix.target }}
       - name: Upload artifact
