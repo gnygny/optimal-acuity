@@ -1,4 +1,6 @@
+#[allow(dead_code)]
 mod crypto;
+#[allow(dead_code)]
 mod vault_db;
 
 use gpui::{
