@@ -2,30 +2,35 @@
 
 mod audio_synth;
 mod crypto;
+mod eagle;
+mod mesh3d;
 mod models;
 mod themes;
 mod vault_db;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Application, AssetSource, AsyncApp, Bounds, Context, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, ObjectFit, Result as GpuiResult, SharedString, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
-    svg,
+    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PathBuilder, Result as GpuiResult, SharedString, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowOptions, canvas, div, img, point, prelude::*, px, rgb, rgba, size, svg,
 };
 
 use audio_synth::NativeAudioPlayer;
+use eagle::{pick_eagle_folder_native, sample_eagle_assets, scan_eagle_library_dir};
+use mesh3d::{build_amphora_faces, build_rgb_histogram, build_spectrum_64};
 use models::{
     AUDIO_SPECTRUM, AssetKind, CSV_PREVIEW_ROWS, CardAspect, CropMode, EbookTheme, FONT_GLYPHS,
     FolderItem, FormatFilter, LibraryAsset, ModalKind, Model3dMode, NavSection, Palette,
     PluginItem, ROTATING_PHRASES_EN, ROTATING_PHRASES_FR, RenameMode, SEARCH_SYNTAX_EXAMPLES,
     ScopeFilter, SettingsTab, SmartFolderItem, SortMode, SpectrumMode, TileSize, ViewLayout,
     apply_rename_rule, best_color_distance, build_media_specs, format_matches, format_size,
-    format_time, matches_color, matches_query, seed_assets, seed_folders, seed_plugins,
-    seed_smart_folders,
+    format_time, format_total_duration, matches_color, matches_query, seed_assets, seed_folders,
+    seed_plugins, seed_smart_folders,
 };
 use themes::{
     COLOR_FILTER_PRESETS, COLOR_THEMES, PlasmaStyle, ThemeFamily, TransparencyPreset, with_alpha,
@@ -221,9 +226,23 @@ struct SootyApp {
     video_speed: f32,
     video_muted: bool,
     model3d_mode: Model3dMode,
-    model3d_phase: f32,
     model3d_spin: bool,
+    model3d_yaw: f32,
+    model3d_pitch: f32,
+    model3d_dragging: bool,
+    model3d_last_x: f32,
+    model3d_last_y: f32,
     media_task: Option<Task<()>>,
+    // Responsive layout & hover state
+    viewport_w: f32,
+    viewport_h: f32,
+    sidebar_open: bool,
+    hovered_palette_hex: Option<u32>,
+    hovered_color_preset_idx: Option<usize>,
+    hovered_stat_hex: Option<u32>,
+    // Eagle import state
+    eagle_status: Option<String>,
+    eagle_error: Option<String>,
     // Inspector interactive controls
     font_weight_val: u16,
     ebook_size: f32,
@@ -308,9 +327,21 @@ impl SootyApp {
             video_speed: 1.0,
             video_muted: false,
             model3d_mode: Model3dMode::Material,
-            model3d_phase: 0.0,
-            model3d_spin: false,
+            model3d_spin: true,
+            model3d_yaw: 0.55,
+            model3d_pitch: 0.32,
+            model3d_dragging: false,
+            model3d_last_x: 0.0,
+            model3d_last_y: 0.0,
             media_task: None,
+            viewport_w: 1280.0,
+            viewport_h: 800.0,
+            sidebar_open: true,
+            hovered_palette_hex: None,
+            hovered_color_preset_idx: None,
+            hovered_stat_hex: None,
+            eagle_status: None,
+            eagle_error: None,
             font_weight_val: 600,
             ebook_size: 13.0,
             ebook_serif: true,
@@ -335,6 +366,67 @@ impl SootyApp {
         }
     }
 
+    fn sidebar_visible(&self) -> bool {
+        self.sidebar_open && self.viewport_w >= 640.0
+    }
+
+    fn sidebar_width(&self) -> f32 {
+        if !self.sidebar_visible() {
+            return 0.0;
+        }
+        if self.viewport_w < 1040.0 {
+            196.0
+        } else if self.viewport_w < 1400.0 {
+            220.0
+        } else {
+            242.0
+        }
+    }
+
+    fn right_panel_width(&self) -> f32 {
+        if self.nav != NavSection::Library {
+            return 0.0;
+        }
+        if !self.show_theme_drawer && self.selected_asset_id.is_none() {
+            return 0.0;
+        }
+        if self.viewport_w < 1060.0 {
+            290.0
+        } else if self.viewport_w < 1400.0 {
+            336.0
+        } else if self.viewport_w < 1850.0 {
+            372.0
+        } else {
+            416.0
+        }
+    }
+
+    fn content_area_width(&self) -> f32 {
+        let pad = if self.viewport_w < 980.0 { 28.0 } else { 44.0 };
+        (self.viewport_w - self.sidebar_width() - self.right_panel_width() - pad).max(260.0)
+    }
+
+    fn reactive_card_width(&self) -> f32 {
+        let avail = self.content_area_width();
+        let gap = if self.layout == ViewLayout::Contact {
+            8.0
+        } else {
+            14.0
+        };
+        let target = if self.layout == ViewLayout::Contact {
+            self.tile_size.card_width() * 0.72
+        } else {
+            self.tile_size.card_width()
+        };
+        let cols = ((avail + gap) / (target + gap)).floor().max(1.0);
+        let computed = (avail - gap * (cols - 1.0)) / cols;
+        computed.max(150.0)
+    }
+
+    fn modal_max_width(&self, desired: f32) -> f32 {
+        (self.viewport_w - 32.0).max(280.0).min(desired)
+    }
+
     fn palette(&self) -> Palette {
         Palette::build(
             self.theme_id,
@@ -352,7 +444,7 @@ impl SootyApp {
         self.media_task = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 loop {
-                    executor.timer(Duration::from_millis(85)).await;
+                    executor.timer(Duration::from_millis(50)).await;
                     let keep = this
                         .update(cx, |app, cx| app.tick_media(cx))
                         .unwrap_or(false);
@@ -369,7 +461,7 @@ impl SootyApp {
         if self.audio_playing {
             active = true;
             let dur = 29.0_f32;
-            let next = self.audio_time_sec + 0.085 * self.audio_speed;
+            let next = self.audio_time_sec + 0.05 * self.audio_speed;
             if next >= dur {
                 if self.audio_loop {
                     self.audio_time_sec = next - dur;
@@ -385,21 +477,24 @@ impl SootyApp {
         if self.video_playing {
             active = true;
             let dur = 42.0_f32;
-            let next = self.video_time_sec + 0.085 * self.video_speed;
+            let next = self.video_time_sec + 0.05 * self.video_speed;
             if next >= dur {
                 if self.video_loop {
                     self.video_time_sec = next - dur;
                 } else {
                     self.video_time_sec = dur;
                     self.video_playing = false;
+                    if !self.audio_playing {
+                        self.audio_player.stop();
+                    }
                 }
             } else {
                 self.video_time_sec = next;
             }
         }
-        if self.model3d_spin {
+        if self.model3d_spin && !self.model3d_dragging {
             active = true;
-            self.model3d_phase = (self.model3d_phase + 0.14) % 100.0;
+            self.model3d_yaw += 0.022;
         }
         if !active {
             self.media_task = None;
@@ -438,7 +533,12 @@ impl SootyApp {
     fn toggle_video_play(&mut self, cx: &mut Context<Self>) {
         self.video_playing = !self.video_playing;
         if self.video_playing {
+            if !self.video_muted && !self.audio_playing {
+                self.audio_player.play(84, 0.22);
+            }
             self.ensure_media_loop(cx);
+        } else if !self.audio_playing {
+            self.audio_player.stop();
         }
         cx.notify();
     }
@@ -615,10 +715,11 @@ impl SootyApp {
         if self.layout == ViewLayout::Contact {
             return (base * 0.72).max(112.0);
         }
+        let card_w = self.reactive_card_width();
         match self.card_aspect {
             CardAspect::FourThree => base,
-            CardAspect::Square => self.tile_size.card_width(),
-            CardAspect::SixteenTen => self.tile_size.card_width() * 0.625,
+            CardAspect::Square => card_w,
+            CardAspect::SixteenTen => card_w * 0.625,
             CardAspect::Auto => {
                 if self.layout == ViewLayout::Masonry {
                     match asset.id.as_str() {
@@ -897,7 +998,7 @@ impl SootyApp {
         div()
             .flex()
             .flex_col()
-            .w(px(236.0))
+            .w(px(self.sidebar_width()))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(p.sidebar_bg))
@@ -1160,17 +1261,26 @@ impl SootyApp {
                 )
         };
 
+        let top_px = if self.viewport_w < 980.0 { 12.0 } else { 20.0 };
         div()
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(10.0))
+            .gap(px(if self.viewport_w < 980.0 { 6.0 } else { 10.0 }))
             .w_full()
-            .px(px(20.0))
+            .px(px(top_px))
             .py(px(10.0))
             .bg(rgb(p.sidebar_bg))
             .border_b_1()
             .border_color(rgb(p.border))
+            .child(
+                icon_btn("top-sidebar-btn", "icons/columns.svg", self.sidebar_open).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.sidebar_open = !this.sidebar_open;
+                        cx.notify();
+                    }),
+                ),
+            )
             .child(
                 div()
                     .id("search-box")
@@ -1301,7 +1411,7 @@ impl SootyApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(div().w(px(11.0)).h(px(11.0)).rounded_xl().bg(rgb(p.accent)))
+                            .child(div().w(px(11.0)).h(px(11.0)).rounded_full().bg(rgb(p.accent)))
                             .child(if fr { "Thèmes" } else { "Themes" }),
                     )
                     .child(
@@ -1351,6 +1461,8 @@ impl SootyApp {
                             .text_color(rgb(p.fg))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
+                                this.eagle_error = None;
+                                this.eagle_status = None;
                                 this.modal = ModalKind::EagleImport;
                                 cx.notify();
                             }))
@@ -1529,70 +1641,122 @@ impl SootyApp {
         let progress = (self.audio_time_sec / dur).clamp(0.0, 1.0);
         let bar_zone = if height > 190.0 { 102.0 } else { 76.0 };
         let mirror_zone = if height > 190.0 { 20.0 } else { 14.0 };
-        let phase = (self.audio_time_sec * 5.2) as usize;
+        let (env, fft, peaks) =
+            build_spectrum_64(AUDIO_SPECTRUM, self.audio_time_sec, playing, self.spectrum_mode);
+        let dark = self.dark_mode;
+        let spec_zone = bar_zone + mirror_zone;
+        let spec_canvas = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let ox = f32::from(bounds.origin.x);
+                let oy = f32::from(bounds.origin.y);
+                let w = f32::from(bounds.size.width).max(16.0);
+                let h = f32::from(bounds.size.height).max(24.0);
+                let mid_y = oy + h * 0.78;
+                let max_up = h * 0.72;
+                let max_dn = h * 0.19;
 
-        let mut top_bars = div()
-            .flex()
-            .flex_row()
-            .items_end()
-            .gap(px(2.0))
-            .w_full()
-            .h(px(bar_zone));
-        let mut mirror_bars = div()
-            .flex()
-            .flex_row()
-            .gap(px(2.0))
-            .w_full()
-            .h(px(mirror_zone))
-            .border_t_1()
-            .border_color(rgba(0xFFFFFF2A));
-
-        let bar_count = AUDIO_SPECTRUM.len();
-        for (i, amp) in AUDIO_SPECTRUM.iter().enumerate() {
-            let dyn_wave = if playing {
-                let wave = ((i + phase) as f32 * 0.68).sin().abs();
-                0.55 + wave * 0.62
-            } else {
-                1.0
-            };
-            let mode_scale = match self.spectrum_mode {
-                SpectrumMode::Hybrid => 1.0,
-                SpectrumMode::Fft => {
-                    if i < 18 {
-                        1.12
-                    } else {
-                        0.85
+                // Subtle dB reference hairlines
+                for frac in [0.22_f32, 0.50, 0.78] {
+                    let y = oy + h * frac;
+                    let mut ln = PathBuilder::stroke(px(0.8));
+                    ln.move_to(point(px(ox), px(y)));
+                    ln.line_to(point(px(ox + w), px(y)));
+                    if let Ok(path) = ln.build() {
+                        window.paint_path(path, rgba(0xFFFFFF18));
                     }
                 }
-                SpectrumMode::Waveform => 0.45 + ((i as f32 * 0.42).sin().abs() * 0.65),
-            };
-            let clamped = (*amp * dyn_wave * mode_scale).min(0.98);
-            let bar_h = (clamped * (bar_zone - 6.0)).max(5.0);
-            let mir_h = (bar_h * 0.25).max(2.0);
-            let ratio = i as f32 / bar_count as f32;
-            let past_head = ratio <= progress || (playing && i < 16);
-            let bar_col = if past_head {
-                if clamped > 0.72 { 0x89CFC0 } else { 0x5BA394 }
-            } else {
-                0x334D49
-            };
-            let mir_col = if past_head { 0x6CB3A448 } else { 0x6CB3A418 };
-            let cap_col = if past_head { 0xF4F4F5DD } else { 0xE4E4E744 };
+                // Quarter vertical frequency ticks
+                for frac in [0.25_f32, 0.50, 0.75] {
+                    let x = ox + w * frac;
+                    let mut ln = PathBuilder::stroke(px(0.8));
+                    ln.move_to(point(px(x), px(oy + 2.0)));
+                    ln.line_to(point(px(x), px(mid_y)));
+                    if let Ok(path) = ln.build() {
+                        window.paint_path(path, rgba(0xFFFFFF14));
+                    }
+                }
 
-            top_bars = top_bars.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_end()
-                    .flex_1()
-                    .gap(px(2.0))
-                    .child(div().w_full().h(px(1.5)).rounded_md().bg(rgba(cap_col)))
-                    .child(div().w_full().h(px(bar_h)).rounded_md().bg(rgb(bar_col))),
-            );
-            mirror_bars =
-                mirror_bars.child(div().flex_1().h(px(mir_h)).rounded_md().bg(rgba(mir_col)));
-        }
+                // Translucent spectral area curve under FFT envelope
+                let n = 64usize;
+                let step = w / n as f32;
+                let mut area = PathBuilder::fill();
+                area.move_to(point(px(ox), px(mid_y)));
+                for (i, v) in env.iter().enumerate() {
+                    let cx_pt = ox + (i as f32 + 0.5) * step;
+                    let cy_pt = mid_y - (*v * max_up * 0.92);
+                    area.line_to(point(px(cx_pt), px(cy_pt)));
+                }
+                area.line_to(point(px(ox + w), px(mid_y)));
+                area.close();
+                if let Ok(path) = area.build() {
+                    window.paint_path(path, rgba(0x5BA3942A));
+                }
+
+                // 64 crisp FFT bars, mirrored envelope, and amber peak-hold caps
+                let bar_w = (step * 0.68).max(1.2);
+                let cap_rgba = if dark { 0xE3B478EE } else { 0xC27A3AEE };
+                for i in 0..n {
+                    let x = ox + i as f32 * step + (step - bar_w) * 0.5;
+                    let ratio = i as f32 / n as f32;
+                    let past = ratio <= progress || (playing && i < 16);
+                    let bh = (fft[i] * max_up).max(3.0);
+                    let bar_col = if past {
+                        if fft[i] > 0.70 {
+                            0x89CFC0F2
+                        } else {
+                            0x5BA394E8
+                        }
+                    } else {
+                        0x3A555099
+                    };
+                    let mut bar = PathBuilder::fill();
+                    bar.move_to(point(px(x), px(mid_y - bh)));
+                    bar.line_to(point(px(x + bar_w), px(mid_y - bh)));
+                    bar.line_to(point(px(x + bar_w), px(mid_y)));
+                    bar.line_to(point(px(x), px(mid_y)));
+                    bar.close();
+                    if let Ok(path) = bar.build() {
+                        window.paint_path(path, rgba(bar_col));
+                    }
+
+                    // Peak-hold cap
+                    let py_cap = (mid_y - peaks[i] * max_up - 2.0).max(oy + 1.0);
+                    let mut cap = PathBuilder::fill();
+                    cap.move_to(point(px(x), px(py_cap)));
+                    cap.line_to(point(px(x + bar_w), px(py_cap)));
+                    cap.line_to(point(px(x + bar_w), px(py_cap + 1.6)));
+                    cap.line_to(point(px(x), px(py_cap + 1.6)));
+                    cap.close();
+                    if let Ok(path) = cap.build() {
+                        window.paint_path(path, rgba(if past { cap_rgba } else { 0xFFFFFF36 }));
+                    }
+
+                    // Mirrored lower waveform reflection
+                    let mh = (env[i] * max_dn).max(1.5);
+                    let mut mir = PathBuilder::fill();
+                    mir.move_to(point(px(x), px(mid_y + 1.5)));
+                    mir.line_to(point(px(x + bar_w), px(mid_y + 1.5)));
+                    mir.line_to(point(px(x + bar_w), px(mid_y + 1.5 + mh)));
+                    mir.line_to(point(px(x), px(mid_y + 1.5 + mh)));
+                    mir.close();
+                    if let Ok(path) = mir.build() {
+                        window.paint_path(path, rgba(if past { 0x6CB3A458 } else { 0x6CB3A41E }));
+                    }
+                }
+
+                // Vertical playhead marker
+                let ph_x = ox + progress * w;
+                let mut ph = PathBuilder::stroke(px(1.5));
+                ph.move_to(point(px(ph_x), px(oy)));
+                ph.line_to(point(px(ph_x), px(oy + h)));
+                if let Ok(path) = ph.build() {
+                    window.paint_path(path, rgba(0xFFFFFFCC));
+                }
+            },
+        )
+        .w_full()
+        .h(px(spec_zone));
 
         let br = models::format_bitrate(asset.size_kb, asset.duration_sec)
             .unwrap_or_else(|| "2.46 Mbps".to_string());
@@ -1644,7 +1808,7 @@ impl SootyApp {
                             .justify_center()
                             .w(px(26.0))
                             .h(px(26.0))
-                            .rounded_xl()
+                            .rounded_full()
                             .border_1()
                             .border_color(rgba(if playing { 0x6CB3A4DD } else { 0xFFFFFF38 }))
                             .bg(rgba(if playing { 0x2B5F56DD } else { 0x00000077 }))
@@ -1665,14 +1829,7 @@ impl SootyApp {
                             ),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .child(top_bars)
-                    .child(mirror_bars),
-            )
+            .child(div().w_full().child(spec_canvas))
             .child(
                 div()
                     .flex()
@@ -1759,6 +1916,7 @@ impl SootyApp {
         &self,
         asset: &LibraryAsset,
         p: &Palette,
+        preview_w: f32,
         height: f32,
         toggle_prefix: &'static str,
         interactive_deck: bool,
@@ -1789,11 +1947,24 @@ impl SootyApp {
                 let dur = asset.duration_sec.unwrap_or(42.0);
                 let phase = (self.video_time_sec / dur).clamp(0.0, 1.0);
                 let play = self.video_playing;
-                let zoom_pad = if play {
-                    (phase * 12.0).sin().abs() * 6.0
+                let t = self.video_time_sec;
+                let scale = if play {
+                    1.08 + (t * 0.45).sin() * 0.06
                 } else {
-                    0.0
+                    1.04
                 };
+                let pan_x = if play { (t * 0.35).sin() * 0.04 } else { 0.0 };
+                let pan_y = if play { (t * 0.25).cos() * 0.03 } else { 0.0 };
+                let img_w = preview_w * scale;
+                let img_h = height * scale;
+                let off_x = -(preview_w * (scale - 1.0) * 0.5) + pan_x * preview_w;
+                let off_y = -(height * (scale - 1.0) * 0.5) + pan_y * height;
+                let tint_alpha = if play {
+                    (0x18 + ((t * 0.9).sin().abs() * 24.0) as u32).min(0x40)
+                } else {
+                    0x22
+                };
+                let btn_sz = if height > 190.0 { 48.0 } else { 38.0 };
                 let vid_id = SharedString::from(format!("{toggle_prefix}-vid-{}", asset.id));
                 let mut bar_segs = div().flex().w_full().h(px(4.0)).gap(px(1.0));
                 let filled = ((phase * 20.0).round() as usize).clamp(0, 20);
@@ -1813,46 +1984,67 @@ impl SootyApp {
                     .bg(rgb(0x0B0E12))
                     .child(
                         div()
-                            .size_full()
-                            .pb(px(zoom_pad))
+                            .absolute()
+                            .left(px(off_x))
+                            .top(px(off_y))
+                            .w(px(img_w))
+                            .h(px(img_h))
                             .child(img(path).w_full().h_full().object_fit(ObjectFit::Cover)),
                     )
                     .child(
                         div()
-                            .id(vid_id)
                             .absolute()
-                            .top(px(height * 0.5 - 18.0))
-                            .left(px(12.0))
+                            .inset_0()
+                            .bg(rgba(with_alpha(0x122638, tint_alpha))),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(8.0))
+                            .left(px(10.0))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded_md()
+                            .bg(rgba(if play { 0x2B5F56DD } else { 0x00000088 }))
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xFFFFFF))
+                            .child(if play { "● LIVE" } else { "4K" }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded_xl()
-                            .bg(rgba(if play { 0x2B5F56DD } else { 0x00000088 }))
-                            .border_1()
-                            .border_color(rgba(0xFFFFFF44))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_video_play(cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path(if play {
-                                        "icons/pause.svg"
-                                    } else {
-                                        "icons/play.svg"
-                                    })
-                                    .size(px(12.0))
-                                    .text_color(rgb(0xFFFFFF)),
-                            )
+                            .justify_center()
                             .child(
                                 div()
-                                    .text_size(px(10.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xFFFFFF))
-                                    .child(if play { "LIVE" } else { "4K" }),
+                                    .id(vid_id)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(btn_sz))
+                                    .h(px(btn_sz))
+                                    .rounded_full()
+                                    .bg(rgba(if play { 0x2B5F56CC } else { 0x00000099 }))
+                                    .border_1()
+                                    .border_color(rgba(0xFFFFFF66))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_video_play(cx);
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path(if play {
+                                                "icons/pause.svg"
+                                            } else {
+                                                "icons/play.svg"
+                                            })
+                                            .size(px(if height > 190.0 { 18.0 } else { 14.0 }))
+                                            .text_color(rgb(0xFFFFFF)),
+                                    ),
                             ),
                     )
                     .child(
@@ -1891,28 +2083,120 @@ impl SootyApp {
             }
             AssetKind::Model3d => {
                 let bg = match self.model3d_mode {
-                    Model3dMode::Material => 0x18181B,
+                    Model3dMode::Material => 0x16191E,
                     Model3dMode::Clay => 0x2F2D2A,
-                    Model3dMode::Normals => 0x1E2540,
+                    Model3dMode::Normals => 0x1A213D,
                 };
                 let mode_lbl = match self.model3d_mode {
                     Model3dMode::Material => "GLB · PBR Material",
                     Model3dMode::Clay => "GLB · Clay Shader",
                     Model3dMode::Normals => "GLB · Normals Map",
                 };
-                let wobble = if self.model3d_spin {
-                    (self.model3d_phase * 0.8).sin() * 8.0
+                let yaw = self.model3d_yaw;
+                let pitch = self.model3d_pitch;
+                let mode = self.model3d_mode;
+                let m3d_id = SharedString::from(format!("{toggle_prefix}-m3d-{}", asset.id));
+                let faces = build_amphora_faces(yaw, pitch, mode);
+                let mesh_canvas = canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let ox = f32::from(bounds.origin.x);
+                        let oy = f32::from(bounds.origin.y);
+                        let w = f32::from(bounds.size.width).max(24.0);
+                        let h = f32::from(bounds.size.height).max(24.0);
+                        let cx_p = ox + w * 0.5;
+                        let cy_p = oy + h * 0.5;
+                        let scale = w.min(h) * 0.42;
+
+                        // Subtle turntable ellipse base
+                        let mut base = PathBuilder::stroke(px(1.0));
+                        let ry = scale * 0.20;
+                        let base_y = cy_p + scale * 0.80;
+                        for k in 0..=28 {
+                            let a = (k as f32 / 28.0) * std::f32::consts::TAU;
+                            let px_x = cx_p + a.cos() * scale * 0.86;
+                            let px_y = base_y + a.sin() * ry;
+                            if k == 0 {
+                                base.move_to(point(px(px_x), px(px_y)));
+                            } else {
+                                base.line_to(point(px(px_x), px(px_y)));
+                            }
+                        }
+                        if let Ok(path) = base.build() {
+                            window.paint_path(path, rgba(0xFFFFFF22));
+                        }
+
+                        for f in &faces {
+                            let mut pb = PathBuilder::fill();
+                            let mut st = PathBuilder::stroke(px(0.5));
+                            for (idx, (nx, ny)) in f.pts.iter().enumerate() {
+                                let sx = cx_p + nx * scale;
+                                let sy = cy_p + ny * scale;
+                                if idx == 0 {
+                                    pb.move_to(point(px(sx), px(sy)));
+                                    st.move_to(point(px(sx), px(sy)));
+                                } else {
+                                    pb.line_to(point(px(sx), px(sy)));
+                                    st.line_to(point(px(sx), px(sy)));
+                                }
+                            }
+                            pb.close();
+                            st.close();
+                            if let Ok(path) = pb.build() {
+                                window.paint_path(path, rgba(f.fill_rgba));
+                            }
+                            if let Ok(path) = st.build() {
+                                window.paint_path(path, rgba(f.stroke_rgba));
+                            }
+                        }
+                    },
+                )
+                .size_full();
+                let drag_hint = if self.is_fr {
+                    "Glisser pour pivoter"
                 } else {
-                    0.0
+                    "Drag to orbit"
                 };
                 div()
+                    .id(m3d_id)
+                    .relative()
                     .flex()
                     .flex_col()
                     .justify_between()
                     .w_full()
                     .h(px(height))
-                    .p(px(12.0))
+                    .p(px(10.0))
                     .bg(rgb(bg))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.model3d_dragging = true;
+                            this.model3d_last_x = f32::from(ev.position.x);
+                            this.model3d_last_y = f32::from(ev.position.y);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.model3d_dragging {
+                            let x = f32::from(ev.position.x);
+                            let y = f32::from(ev.position.y);
+                            let dx = x - this.model3d_last_x;
+                            let dy = y - this.model3d_last_y;
+                            this.model3d_last_x = x;
+                            this.model3d_last_y = y;
+                            this.model3d_yaw += dx * 0.014;
+                            this.model3d_pitch = (this.model3d_pitch + dy * 0.011).clamp(-1.1, 1.1);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev: &MouseUpEvent, _, _cx| {
+                            this.model3d_dragging = false;
+                        }),
+                    )
+                    .child(div().absolute().inset_0().child(mesh_canvas))
                     .child(
                         div()
                             .flex()
@@ -1927,21 +2211,11 @@ impl SootyApp {
                         div()
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .flex_1()
-                            .pl(px(wobble))
-                            .child(
-                                img("icons/cube3d.svg")
-                                    .w(px(if height > 190.0 { 140.0 } else { 112.0 }))
-                                    .h(px(if height > 190.0 { 98.0 } else { 78.0 }))
-                                    .object_fit(ObjectFit::Contain),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.0))
+                            .justify_between()
+                            .text_size(px(9.5))
                             .text_color(rgb(0xA1A1AA))
-                            .child(mode_lbl),
+                            .child(mode_lbl)
+                            .child(drag_hint),
                     )
                     .into_any_element()
             }
@@ -2275,7 +2549,7 @@ impl SootyApp {
             .h(px(3.5));
         for (hex, cov) in asset.palette.iter().take(5) {
             let pct = (*cov as f32 / total_cov).clamp(0.05, 1.0);
-            let w_px = (self.tile_size.card_width() * pct).max(12.0);
+            let w_px = (preview_w * pct).max(12.0);
             strip = strip.child(div().h_full().flex_1().w(px(w_px)).bg(rgb(*hex)));
         }
         div()
@@ -2333,20 +2607,42 @@ impl SootyApp {
 
     fn render_color_filter_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let fr = self.is_fr;
+        let preset_names: &[&str] = if fr {
+            &[
+                "Pin", "Sauge", "Marine", "Ambre", "Lin", "Ardoise", "Anthracite", "Cobalt",
+            ]
+        } else {
+            &[
+                "Pine", "Sage", "Navy", "Amber", "Linen", "Slate", "Charcoal", "Cobalt",
+            ]
+        };
         let mut swatches = div().flex().flex_wrap().items_center().gap(px(6.0));
         for (i, hex) in COLOR_FILTER_PRESETS.iter().enumerate() {
             let active = self.color_filter_hex == Some(*hex);
+            let hovered = self.hovered_color_preset_idx == Some(i);
             let target = *hex;
             swatches = swatches.child(
                 div()
                     .id(("cfilter-sw", i))
                     .w(px(24.0))
                     .h(px(24.0))
-                    .rounded_md()
+                    .rounded_full()
                     .border_2()
-                    .border_color(rgb(if active { p.accent } else { p.border }))
+                    .border_color(rgb(if active || hovered {
+                        p.accent
+                    } else {
+                        p.border
+                    }))
                     .bg(rgb(*hex))
                     .cursor_pointer()
+                    .on_hover(cx.listener(move |this, is_hov: &bool, _, cx| {
+                        if *is_hov {
+                            this.hovered_color_preset_idx = Some(i);
+                        } else if this.hovered_color_preset_idx == Some(i) {
+                            this.hovered_color_preset_idx = None;
+                        }
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.color_filter_hex == Some(target) {
                             this.color_filter_hex = None;
@@ -2355,6 +2651,25 @@ impl SootyApp {
                         }
                         cx.notify();
                     })),
+            );
+        }
+        let color_hint = if let Some(idx) = self.hovered_color_preset_idx {
+            let hex = COLOR_FILTER_PRESETS.get(idx).copied().unwrap_or(0x2B5F56);
+            let name = preset_names.get(idx).copied().unwrap_or("Color");
+            Some(format!("{name} · #{hex:06X}"))
+        } else {
+            self.color_filter_hex.map(|h| format!("#{h:06X}"))
+        };
+        if let Some(hint) = color_hint {
+            swatches = swatches.child(
+                div()
+                    .px(px(7.0))
+                    .py(px(2.0))
+                    .rounded_md()
+                    .bg(rgb(p.surface_alt))
+                    .text_size(px(10.5))
+                    .text_color(rgb(p.fg))
+                    .child(hint),
             );
         }
         if self.color_filter_hex.is_some() {
@@ -2657,11 +2972,7 @@ impl SootyApp {
         let is_dup = self.is_duplicate(asset);
         let stack_cnt = self.stack_count(asset.stack_id);
         let asset_id = asset.id.clone();
-        let card_w = if self.layout == ViewLayout::Contact {
-            self.tile_size.card_width() * 0.78
-        } else {
-            self.tile_size.card_width()
-        };
+        let card_w = self.reactive_card_width();
         let preview_h = self.card_height_for(asset);
         let is_contact = self.layout == ViewLayout::Contact;
         let has_footer = !is_contact
@@ -2776,7 +3087,7 @@ impl SootyApp {
                 }
                 cx.notify();
             }))
-            .child(self.render_asset_preview(asset, p, preview_h, "card", false, cx));
+            .child(self.render_asset_preview(asset, p, card_w, preview_h, "card", false, cx));
 
         if has_footer {
             card = card.child(footer);
@@ -2858,7 +3169,7 @@ impl SootyApp {
                 .justify_center()
                 .w(px(22.0))
                 .h(px(22.0))
-                .rounded_xl()
+                .rounded_full()
                 .bg(rgba(0x00000066))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3340,7 +3651,7 @@ impl SootyApp {
                                 .left(px(6.0))
                                 .w(px(26.0))
                                 .h(px(7.0))
-                                .rounded_xl()
+                                .rounded_full()
                                 .bg(rgb(acc)),
                         ),
                     )
@@ -3363,7 +3674,7 @@ impl SootyApp {
             .id("theme-drawer-scroll")
             .flex()
             .flex_col()
-            .w(px(326.0))
+            .w(px(self.right_panel_width()))
             .h_full()
             .flex_shrink_0()
             .overflow_y_scroll()
@@ -3493,11 +3804,12 @@ impl SootyApp {
             return div().into_any_element();
         };
 
+        let insp_w = self.right_panel_width();
         let mut panel = div()
             .id("inspector-scroll")
             .flex()
             .flex_col()
-            .w(px(336.0))
+            .w(px(insp_w))
             .h_full()
             .flex_shrink_0()
             .overflow_y_scroll()
@@ -3573,7 +3885,15 @@ impl SootyApp {
                 .overflow_hidden()
                 .border_1()
                 .border_color(rgb(p.border))
-                .child(self.render_asset_preview(&asset, p, 210.0, "insp", true, cx)),
+                .child(self.render_asset_preview(
+                    &asset,
+                    p,
+                    (insp_w - 32.0).max(160.0),
+                    210.0,
+                    "insp",
+                    true,
+                    cx,
+                )),
         );
 
         // Format-specific interactive inspector controls
@@ -3925,27 +4245,94 @@ impl SootyApp {
                                 .child(format!("+{} pin", asset.annotations)),
                         ),
                 );
-                // RGB Histogram bar strip
-                let mut hist = div()
-                    .flex()
-                    .items_end()
-                    .w_full()
-                    .h(px(38.0))
-                    .gap(px(2.0))
-                    .p(px(4.0))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .bg(rgb(p.surface_alt));
-                for (i, amp) in AUDIO_SPECTRUM.iter().take(24).enumerate() {
-                    let col = match i % 3 {
-                        0 => 0xDC262688,
-                        1 => 0x16A34A88,
-                        _ => 0x2563EB88,
-                    };
-                    hist = hist.child(div().flex_1().h(px((*amp * 28.0).max(4.0))).bg(rgba(col)));
-                }
-                panel = panel.child(hist);
+                // Smooth 48-bin GPU-rendered RGB Histogram curves derived from palette
+                let (r_bins, g_bins, b_bins) = build_rgb_histogram(asset.palette);
+                let hist_canvas = canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let ox = f32::from(bounds.origin.x);
+                        let oy = f32::from(bounds.origin.y);
+                        let w = f32::from(bounds.size.width).max(24.0);
+                        let h = f32::from(bounds.size.height).max(20.0);
+                        let base_y = oy + h - 1.0;
+                        let amp_h = (h - 6.0).max(8.0);
+
+                        // Subtle horizontal and vertical grid lines
+                        for frac in [0.33_f32, 0.66] {
+                            let gy = oy + h * frac;
+                            let mut gl = PathBuilder::stroke(px(0.6));
+                            gl.move_to(point(px(ox), px(gy)));
+                            gl.line_to(point(px(ox + w), px(gy)));
+                            if let Ok(path) = gl.build() {
+                                window.paint_path(path, rgba(0x88888824));
+                            }
+                            let gx = ox + w * frac;
+                            let mut vl = PathBuilder::stroke(px(0.6));
+                            vl.move_to(point(px(gx), px(oy)));
+                            vl.line_to(point(px(gx), px(base_y)));
+                            if let Ok(path) = vl.build() {
+                                window.paint_path(path, rgba(0x88888820));
+                            }
+                        }
+
+                        let channels: [(&[f32; 48], u32, u32); 3] = [
+                            (&r_bins, 0xDC26265E, 0xEF4444CC),
+                            (&g_bins, 0x16A34A5E, 0x22C55ECC),
+                            (&b_bins, 0x2563EB5E, 0x3B82F6CC),
+                        ];
+                        for (bins, fill_col, stroke_col) in channels {
+                            let mut area = PathBuilder::fill();
+                            let mut line = PathBuilder::stroke(px(1.2));
+                            area.move_to(point(px(ox), px(base_y)));
+                            for (i, val) in bins.iter().enumerate() {
+                                let x = ox + (i as f32 / 47.0) * w;
+                                let y = base_y - (*val * amp_h);
+                                area.line_to(point(px(x), px(y)));
+                                if i == 0 {
+                                    line.move_to(point(px(x), px(y)));
+                                } else {
+                                    line.line_to(point(px(x), px(y)));
+                                }
+                            }
+                            area.line_to(point(px(ox + w), px(base_y)));
+                            area.close();
+                            if let Ok(path) = area.build() {
+                                window.paint_path(path, rgba(fill_col));
+                            }
+                            if let Ok(path) = line.build() {
+                                window.paint_path(path, rgba(stroke_col));
+                            }
+                        }
+                    },
+                )
+                .w_full()
+                .h(px(62.0));
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .p(px(8.0))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .bg(rgb(p.surface_alt))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(9.5))
+                                .text_color(rgb(p.muted))
+                                .child(if fr {
+                                    "Histogramme RVB"
+                                } else {
+                                    "RGB Histogram"
+                                })
+                                .child("R · G · B"),
+                        )
+                        .child(hist_canvas),
+                );
             }
             AssetKind::Model3d => {
                 let mut modes = div().flex().gap(px(4.0));
@@ -4147,7 +4534,7 @@ impl SootyApp {
                                         .id("eb-paper")
                                         .w(px(16.0))
                                         .h(px(16.0))
-                                        .rounded_xl()
+                                        .rounded_full()
                                         .border_1()
                                         .border_color(rgb(
                                             if self.ebook_theme == EbookTheme::Paper {
@@ -4168,7 +4555,7 @@ impl SootyApp {
                                         .id("eb-sepia")
                                         .w(px(16.0))
                                         .h(px(16.0))
-                                        .rounded_xl()
+                                        .rounded_full()
                                         .border_1()
                                         .border_color(rgb(
                                             if self.ebook_theme == EbookTheme::Sepia {
@@ -4189,7 +4576,7 @@ impl SootyApp {
                                         .id("eb-obs")
                                         .w(px(16.0))
                                         .h(px(16.0))
-                                        .rounded_xl()
+                                        .rounded_full()
                                         .border_1()
                                         .border_color(rgb(
                                             if self.ebook_theme == EbookTheme::Obsidian {
@@ -4443,7 +4830,8 @@ impl SootyApp {
                 )
                 .child(dl);
         } else if !asset.palette.is_empty() {
-            let (display_hex, display_cov) = match self.active_palette_hex {
+            let shown_hex = self.hovered_palette_hex.or(self.active_palette_hex);
+            let (display_hex, display_cov) = match shown_hex {
                 Some(h) => asset
                     .palette
                     .iter()
@@ -4457,15 +4845,28 @@ impl SootyApp {
                 let target = *hex;
                 let ring_col = if self.dark_mode { 0x191D23 } else { 0xFFFFFF };
                 let is_act = self.active_palette_hex == Some(target);
+                let is_hov = self.hovered_palette_hex == Some(target);
                 let mut dot = div()
                     .id(("insp-pal", i))
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded_xl()
+                    .w(px(if is_hov { 34.0 } else { 32.0 }))
+                    .h(px(if is_hov { 34.0 } else { 32.0 }))
+                    .rounded_full()
                     .border_2()
-                    .border_color(rgb(if is_act { p.accent } else { ring_col }))
+                    .border_color(rgb(if is_act || is_hov {
+                        p.accent
+                    } else {
+                        ring_col
+                    }))
                     .bg(rgb(target))
                     .cursor_pointer()
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered_palette_hex = Some(target);
+                        } else if this.hovered_palette_hex == Some(target) {
+                            this.hovered_palette_hex = None;
+                        }
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_palette_hex = Some(target);
                         this.color_filter_hex = Some(target);
@@ -4479,53 +4880,97 @@ impl SootyApp {
                 stack = stack.child(dot);
             }
             let n = asset.palette.len();
-            panel = panel.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .pt(px(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(p.muted))
-                                    .child(if fr {
-                                        "Palette dominante"
-                                    } else {
-                                        "Dominant palette"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(p.muted))
-                                    .child(format!("#{display_hex:06X} · {display_cov}%")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(stack)
-                            .child(div().text_xs().text_color(rgb(p.muted)).child(format!(
-                                "{n} {}",
-                                if fr {
-                                    if n > 1 { "teintes" } else { "teinte" }
-                                } else if n > 1 {
-                                    "swatches"
+            let mut pal_box = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .pt(px(4.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(p.muted))
+                                .child(if fr {
+                                    "Palette dominante"
                                 } else {
-                                    "swatch"
-                                }
-                            ))),
-                    ),
-            );
+                                    "Dominant palette"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(if self.hovered_palette_hex.is_some() {
+                                    p.accent
+                                } else {
+                                    p.muted
+                                }))
+                                .child(format!("#{display_hex:06X} · {display_cov}%")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(stack)
+                        .child(div().text_xs().text_color(rgb(p.muted)).child(format!(
+                            "{n} {}",
+                            if fr {
+                                if n > 1 { "teintes" } else { "teinte" }
+                            } else if n > 1 {
+                                "swatches"
+                            } else {
+                                "swatch"
+                            }
+                        ))),
+                );
+            if let Some(hov_hex) = self.hovered_palette_hex {
+                let cov = asset
+                    .palette
+                    .iter()
+                    .find(|(c, _)| *c == hov_hex)
+                    .map(|(_, c)| *c)
+                    .unwrap_or(0);
+                pal_box = pal_box.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .px(px(9.0))
+                        .py(px(4.0))
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .bg(rgb(p.surface_alt))
+                        .child(
+                            div()
+                                .w(px(11.0))
+                                .h(px(11.0))
+                                .rounded_full()
+                                .bg(rgb(hov_hex)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(p.fg))
+                                .child(format!("#{hov_hex:06X} · {cov}%")),
+                        )
+                        .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                            if fr {
+                                "Cliquer pour filtrer"
+                            } else {
+                                "Click to filter"
+                            },
+                        )),
+                );
+            }
+            panel = panel.child(pal_box);
         }
 
         // Tags
@@ -4782,32 +5227,43 @@ impl SootyApp {
                     .as_deref()
                     .and_then(|id| self.assets.iter().find(|a| a.id == id));
                 match asset {
-                    Some(a) => div()
-                        .flex()
-                        .flex_col()
-                        .w(px(760.0))
-                        .gap(px(12.0))
-                        .p(px(18.0))
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .bg(rgb(p.card_bg))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(p.fg))
-                                        .child(a.name.clone()),
-                                )
-                                .child(close_btn(p, cx)),
-                        )
-                        .child(self.render_asset_preview(a, p, 420.0, "lbx", true, cx))
-                        .into_any_element(),
+                    Some(a) => {
+                        let mw = self.modal_max_width(760.0);
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(mw))
+                            .gap(px(12.0))
+                            .p(px(18.0))
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.card_bg))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(p.fg))
+                                            .child(a.name.clone()),
+                                    )
+                                    .child(close_btn(p, cx)),
+                            )
+                            .child(self.render_asset_preview(
+                                a,
+                                p,
+                                (mw - 36.0).max(220.0),
+                                (self.viewport_h * 0.56).clamp(240.0, 440.0),
+                                "lbx",
+                                true,
+                                cx,
+                            ))
+                            .into_any_element()
+                    }
                     None => div().into_any_element(),
                 }
             }
@@ -4819,6 +5275,8 @@ impl SootyApp {
                     .take(2)
                     .collect();
                 let mut cols = div().flex().gap(px(14.0));
+                let cmp_mw = self.modal_max_width(760.0);
+                let cmp_pw = ((cmp_mw - 54.0) * 0.5).max(120.0);
                 for a in picked {
                     cols = cols.child(
                         div()
@@ -4826,7 +5284,7 @@ impl SootyApp {
                             .flex_col()
                             .flex_1()
                             .gap(px(8.0))
-                            .child(self.render_asset_preview(a, p, 260.0, "cmp", false, cx))
+                            .child(self.render_asset_preview(a, p, cmp_pw, 260.0, "cmp", false, cx))
                             .child(
                                 div()
                                     .text_sm()
@@ -4845,7 +5303,7 @@ impl SootyApp {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(760.0))
+                    .w(px(cmp_mw))
                     .gap(px(14.0))
                     .p(px(20.0))
                     .rounded_xl()
@@ -4911,7 +5369,7 @@ impl SootyApp {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(460.0))
+                    .w(px(self.modal_max_width(460.0)))
                     .gap(px(14.0))
                     .p(px(20.0))
                     .rounded_xl()
@@ -5015,7 +5473,7 @@ impl SootyApp {
                                 this.modal = ModalKind::None;
                                 cx.notify();
                             }))
-                            .child(self.render_asset_preview(a, p, 84.0, "qw", false, cx))
+                            .child(self.render_asset_preview(a, p, 144.0, 84.0, "qw", false, cx))
                             .child(
                                 div()
                                     .px(px(6.0))
@@ -5029,7 +5487,7 @@ impl SootyApp {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(650.0))
+                    .w(px(self.modal_max_width(650.0)))
                     .gap(px(12.0))
                     .p(px(18.0))
                     .rounded_xl()
@@ -5060,7 +5518,7 @@ impl SootyApp {
             ModalKind::SaveUrl => div()
                 .flex()
                 .flex_col()
-                .w(px(440.0))
+                .w(px(self.modal_max_width(440.0)))
                 .gap(px(12.0))
                 .p(px(20.0))
                 .rounded_xl()
@@ -5197,7 +5655,7 @@ impl SootyApp {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(420.0))
+                    .w(px(self.modal_max_width(420.0)))
                     .gap(px(12.0))
                     .p(px(20.0))
                     .rounded_xl()
@@ -5225,63 +5683,201 @@ impl SootyApp {
                     .child(col)
                     .into_any_element()
             }
-            ModalKind::EagleImport => div()
-                .flex()
-                .flex_col()
-                .w(px(440.0))
-                .gap(px(12.0))
-                .p(px(20.0))
-                .rounded_xl()
-                .border_1()
-                .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(p.fg))
-                                .child(if fr {
-                                    "Import bibliothèque Eagle (.library)"
-                                } else {
-                                    "Import Eagle library (.library)"
-                                }),
-                        )
-                        .child(close_btn(p, cx)),
-                )
-                .child(div().text_xs().text_color(rgb(p.muted)).child(if fr {
-                    "Préserve dossiers, tags, notes, annotations et palettes de couleurs."
-                } else {
-                    "Preserves folders, tags, notes, annotations, and color palettes."
-                }))
-                .child(
-                    div()
-                        .id("eagle-ok")
-                        .flex()
-                        .justify_center()
-                        .py(px(8.0))
-                        .rounded_lg()
-                        .bg(rgb(p.accent))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.accent_fg))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.modal = ModalKind::None;
-                            this.set_toast(if this.is_fr {
-                                "Import Eagle prêt (déposez un dossier .library)."
-                            } else {
-                                "Eagle import ready (drop a .library folder)."
-                            });
-                            cx.notify();
-                        }))
-                        .child("OK"),
-                )
-                .into_any_element(),
+            ModalKind::EagleImport => {
+                let mut box_el = div()
+                    .flex()
+                    .flex_col()
+                    .w(px(self.modal_max_width(490.0)))
+                    .gap(px(12.0))
+                    .p(px(20.0))
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.card_bg))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(if fr {
+                                        "Import bibliothèque Eagle (.library)"
+                                    } else {
+                                        "Import Eagle library (.library)"
+                                    }),
+                            )
+                            .child(close_btn(p, cx)),
+                    )
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(if fr {
+                        "Lecture seule : préserve tags, notes, étoiles, URL sources et palettes \
+                         sans modifier la bibliothèque Eagle d’origine."
+                    } else {
+                        "Read-only: preserves tags, notes, ratings, source URLs, and palettes \
+                         without modifying your original Eagle library."
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("eagle-pick-dir")
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
+                                    .px(px(12.0))
+                                    .py(px(9.0))
+                                    .rounded_lg()
+                                    .bg(rgb(p.accent))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.accent_fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.eagle_error = None;
+                                        this.eagle_status = None;
+                                        match pick_eagle_folder_native() {
+                                            Some(dir) => {
+                                                let seq = this.import_seq;
+                                                match scan_eagle_library_dir(Path::new(&dir), seq) {
+                                                    Ok(imported) => {
+                                                        let cnt = imported.len();
+                                                        this.import_seq += cnt as u32;
+                                                        let first_id =
+                                                            imported.first().map(|a| a.id.clone());
+                                                        for item in imported.into_iter().rev() {
+                                                            this.assets.insert(0, item);
+                                                        }
+                                                        if let Some(id) = first_id {
+                                                            this.selected_asset_id = Some(id);
+                                                        }
+                                                        this.nav = NavSection::Library;
+                                                        this.scope = ScopeFilter::All;
+                                                        let msg = if this.is_fr {
+                                                            format!(
+                                                                "{cnt} éléments importés depuis \
+                                                                 Eagle."
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "Imported {cnt} items from Eagle."
+                                                            )
+                                                        };
+                                                        this.eagle_status = Some(msg.clone());
+                                                        this.set_toast(msg);
+                                                        this.modal = ModalKind::None;
+                                                    }
+                                                    Err(err) => {
+                                                        this.eagle_error = Some(err);
+                                                    }
+                                                }
+                                            }
+                                            None => {
+                                                this.eagle_error = Some(
+                                                    if this.is_fr {
+                                                        "Aucun dossier sélectionné (ou zenity \
+                                                         indisponible). Essayez le pack exemple."
+                                                    } else {
+                                                        "No folder selected (or dialog \
+                                                         unavailable). Try the sample pack below."
+                                                    }
+                                                    .to_string(),
+                                                );
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(if fr {
+                                        "Choisir un dossier .library…"
+                                    } else {
+                                        "Choose .library folder…"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("eagle-sample-pack")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .px(px(12.0))
+                                    .py(px(9.0))
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .bg(rgb(p.surface_alt))
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let seq = this.import_seq;
+                                        let imported = sample_eagle_assets(seq);
+                                        let cnt = imported.len();
+                                        this.import_seq += cnt as u32;
+                                        let first_id = imported.first().map(|a| a.id.clone());
+                                        for item in imported.into_iter().rev() {
+                                            this.assets.insert(0, item);
+                                        }
+                                        if let Some(id) = first_id {
+                                            this.selected_asset_id = Some(id);
+                                        }
+                                        this.nav = NavSection::Library;
+                                        this.scope = ScopeFilter::All;
+                                        let msg = if this.is_fr {
+                                            format!("{cnt} éléments d’exemple Eagle importés.")
+                                        } else {
+                                            format!("Imported {cnt} sample Eagle items.")
+                                        };
+                                        this.eagle_status = Some(msg.clone());
+                                        this.eagle_error = None;
+                                        this.set_toast(msg);
+                                        this.modal = ModalKind::None;
+                                        cx.notify();
+                                    }))
+                                    .child(if fr {
+                                        "Importer l’exemple (2)"
+                                    } else {
+                                        "Import sample (2)"
+                                    }),
+                            ),
+                    );
+                if let Some(status) = &self.eagle_status {
+                    box_el = box_el.child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.accent))
+                            .bg(rgb(p.selected_bg))
+                            .text_xs()
+                            .text_color(rgb(p.accent))
+                            .child(status.clone()),
+                    );
+                }
+                if let Some(err) = &self.eagle_error {
+                    box_el = box_el.child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(0xB35D4B))
+                            .bg(rgba(0xB35D4B1A))
+                            .text_xs()
+                            .text_color(rgb(0xB35D4B))
+                            .child(err.clone()),
+                    );
+                }
+                box_el.into_any_element()
+            }
         };
 
         div()
@@ -5449,7 +6045,7 @@ impl SootyApp {
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .px(px(22.0))
+            .px(px(if self.viewport_w < 980.0 { 14.0 } else { 22.0 }))
             .py(px(16.0))
             .gap(px(12.0));
 
@@ -5856,61 +6452,117 @@ impl SootyApp {
             .into_any_element()
     }
 
-    fn render_stats_view(&self, p: &Palette) -> AnyElement {
+    fn render_stats_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let fr = self.is_fr;
         let active: Vec<&LibraryAsset> = self.assets.iter().filter(|a| !a.trashed).collect();
+        let trashed_cnt = self.assets.iter().filter(|a| a.trashed).count();
         let total_kb: u64 = active.iter().map(|a| a.size_kb).sum();
-        let avg_rating = if active.is_empty() {
+        let total_dur: f32 = active.iter().filter_map(|a| a.duration_sec).sum();
+        let rated: Vec<u8> = active
+            .iter()
+            .filter(|a| a.rating > 0)
+            .map(|a| a.rating)
+            .collect();
+        let avg_rating = if rated.is_empty() {
             0.0
         } else {
-            active.iter().map(|a| a.rating as f32).sum::<f32>() / active.len() as f32
+            rated.iter().map(|r| *r as f32).sum::<f32>() / rated.len() as f32
         };
-        let kpis = [
+        let dup_cnt = self.duplicate_count();
+        let unsorted_cnt = active.iter().filter(|a| a.folder_idx.is_none()).count();
+        let avail_w = (self.viewport_w - self.sidebar_width() - 56.0).max(280.0);
+        let two_col = avail_w >= 760.0;
+        let half_w = if two_col {
+            (avail_w - 16.0) * 0.5
+        } else {
+            avail_w
+        };
+        let kpi_cols = if avail_w >= 960.0 {
+            6.0
+        } else if avail_w >= 620.0 {
+            3.0
+        } else {
+            2.0
+        };
+        let kpi_w = ((avail_w - 12.0 * (kpi_cols - 1.0)) / kpi_cols).max(120.0);
+
+        let kpis: Vec<(&str, String, Option<ScopeFilter>, u32)> = vec![
             (
-                if fr {
-                    "Fichiers actifs"
-                } else {
-                    "Active files"
-                },
+                if fr { "Actifs" } else { "Active" },
                 active.len().to_string(),
+                Some(ScopeFilter::All),
+                p.accent,
             ),
             (
                 if fr { "Volume total" } else { "Total size" },
                 format_size(total_kb),
+                None,
+                0x2B4257,
+            ),
+            (
+                if fr { "Durée média" } else { "Media duration" },
+                format_total_duration(total_dur),
+                None,
+                0x7C5C8A,
             ),
             (
                 if fr { "Note moyenne" } else { "Avg rating" },
                 format!("{avg_rating:.1} ★"),
+                None,
+                0xC49552,
             ),
             (
                 if fr { "Doublons" } else { "Duplicates" },
-                self.duplicate_count().to_string(),
+                dup_cnt.to_string(),
+                Some(ScopeFilter::Duplicates),
+                if dup_cnt > 0 { 0xB35D4B } else { p.muted },
+            ),
+            (
+                if fr { "Non triés" } else { "Unsorted" },
+                unsorted_cnt.to_string(),
+                Some(ScopeFilter::Unsorted),
+                0x5B6B68,
             ),
         ];
-        let mut row = div().flex().flex_wrap().gap(px(14.0));
-        for (lbl, val) in kpis {
-            row = row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(px(200.0))
-                    .p(px(16.0))
-                    .gap(px(6.0))
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
-                    .child(div().text_xs().text_color(rgb(p.muted)).child(lbl))
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(p.fg))
-                            .child(val),
-                    ),
-            );
+        let mut kpi_row = div().flex().flex_wrap().gap(px(12.0));
+        for (i, (lbl, val, target_scope, dot_col)) in kpis.into_iter().enumerate() {
+            let mut card = div()
+                .id(("stat-kpi", i))
+                .flex()
+                .flex_col()
+                .w(px(kpi_w))
+                .p(px(14.0))
+                .gap(px(5.0))
+                .rounded_xl()
+                .border_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.card_bg))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(dot_col)))
+                        .child(div().text_xs().text_color(rgb(p.muted)).child(lbl)),
+                )
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(p.fg))
+                        .child(val),
+                );
+            if let Some(sc) = target_scope {
+                card = card.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                    this.nav = NavSection::Library;
+                    this.scope = sc;
+                    cx.notify();
+                }));
+            }
+            kpi_row = kpi_row.child(card);
         }
 
+        // Stacked proportional colored Storage by Format bar + legend
         let kinds = [
             AssetKind::Image,
             AssetKind::Raw,
@@ -5924,47 +6576,757 @@ impl SootyApp {
             AssetKind::Ebook,
             AssetKind::Web,
         ];
-        let max_cnt = kinds
-            .iter()
-            .map(|k| active.iter().filter(|a| a.kind == *k).count())
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let mut bars = div()
+        let safe_total_kb = total_kb.max(1) as f32;
+        let bar_track_w = (avail_w - 36.0).max(160.0);
+        let mut stacked = div()
             .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(px(18.0))
-            .rounded_xl()
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg));
-        for k in kinds {
-            let cnt = active.iter().filter(|a| a.kind == k).count();
+            .w_full()
+            .h(px(18.0))
+            .rounded_md()
+            .overflow_hidden()
+            .bg(rgb(p.surface_alt));
+        let mut kind_legend = div().flex().flex_wrap().gap(px(10.0));
+        for (idx, k) in kinds.iter().enumerate() {
+            let k_items: Vec<&&LibraryAsset> = active.iter().filter(|a| a.kind == *k).collect();
+            let cnt = k_items.len();
             if cnt == 0 {
                 continue;
             }
-            let bar_w = (cnt as f32 / max_cnt as f32 * 360.0).max(20.0);
-            bars = bars.child(
+            let kb: u64 = k_items.iter().map(|a| a.size_kb).sum();
+            let pct = (kb as f32 / safe_total_kb) * 100.0;
+            let seg_w = (bar_track_w * (kb as f32 / safe_total_kb)).max(5.0);
+            let col = k.badge_color();
+            stacked = stacked.child(div().h_full().w(px(seg_w)).bg(rgb(col)));
+            kind_legend = kind_legend.child(
+                div()
+                    .id(("stat-kind", idx))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_alt))
+                    .text_xs()
+                    .child(div().w(px(9.0)).h(px(9.0)).rounded_full().bg(rgb(col)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(p.fg))
+                            .child(k.label_full(fr)),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child(format!("{} · {pct:.0}% · {cnt}", format_size(kb))),
+                    ),
+            );
+        }
+        let storage_card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(18.0))
+            .gap(px(12.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Stockage par format"
+                    } else {
+                        "Storage by format"
+                    }),
+            )
+            .child(stacked)
+            .child(kind_legend);
+
+        // Top file extensions
+        let mut ext_map: HashMap<String, (usize, u64)> = HashMap::new();
+        for a in &active {
+            let e = ext_map.entry(a.ext.to_ascii_uppercase()).or_insert((0, 0));
+            e.0 += 1;
+            e.1 += a.size_kb;
+        }
+        let mut ext_list: Vec<(String, usize, u64)> = ext_map
+            .into_iter()
+            .map(|(k, (c, kb))| (k, c, kb))
+            .collect();
+        ext_list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+        let max_ext = ext_list.first().map(|e| e.1).unwrap_or(1).max(1) as f32;
+        let ext_colors = [
+            0x2B5F56, 0x4B7B70, 0x7C5C8A, 0x2B4257, 0x8E6D4B, 0xB35D4B, 0x3D7A5E, 0x4C7A8A,
+        ];
+        let mut ext_card = div()
+            .flex()
+            .flex_col()
+            .w(px(half_w))
+            .p(px(16.0))
+            .gap(px(8.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Extensions principales"
+                    } else {
+                        "Top file extensions"
+                    }),
+            );
+        for (i, (ext, cnt, kb)) in ext_list.iter().take(7).enumerate() {
+            let bw = ((*cnt as f32 / max_ext) * (half_w - 170.0).max(60.0)).max(10.0);
+            ext_card = ext_card.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(8.0))
+                    .text_xs()
                     .child(
                         div()
-                            .w(px(58.0))
-                            .text_xs()
-                            .text_color(rgb(p.muted))
-                            .child(k.label()),
+                            .w(px(46.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(p.fg))
+                            .child(format!(".{ext}")),
                     )
                     .child(
                         div()
-                            .h(px(14.0))
-                            .w(px(bar_w))
+                            .h(px(10.0))
+                            .w(px(bw))
                             .rounded_md()
-                            .bg(rgb(p.accent)),
+                            .bg(rgb(ext_colors[i % ext_colors.len()])),
                     )
-                    .child(div().text_xs().text_color(rgb(p.fg)).child(cnt.to_string())),
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child(format!("{cnt} · {}", format_size(*kb))),
+                    ),
+            );
+        }
+
+        // By folder (clickable)
+        let mut folder_card = div()
+            .flex()
+            .flex_col()
+            .w(px(half_w))
+            .p(px(16.0))
+            .gap(px(8.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr { "Par dossier" } else { "By folder" }),
+            );
+        let max_f = self
+            .folders
+            .iter()
+            .enumerate()
+            .map(|(i, _)| active.iter().filter(|a| a.folder_idx == Some(i)).count())
+            .max()
+            .unwrap_or(1)
+            .max(1) as f32;
+        for (i, f) in self.folders.iter().enumerate() {
+            let f_items: Vec<&&LibraryAsset> =
+                active.iter().filter(|a| a.folder_idx == Some(i)).collect();
+            let cnt = f_items.len();
+            let kb: u64 = f_items.iter().map(|a| a.size_kb).sum();
+            let bw = ((cnt as f32 / max_f) * (half_w - 220.0).max(40.0)).max(8.0);
+            folder_card = folder_card.child(
+                div()
+                    .id(("stat-fold", i))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.nav = NavSection::Library;
+                        this.scope = ScopeFilter::Folder(i);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(div().w(px(120.0)).text_color(rgb(p.fg)).child(if fr {
+                                f.name_fr.clone()
+                            } else {
+                                f.name_en.clone()
+                            }))
+                            .child(div().h(px(10.0)).w(px(bw)).rounded_md().bg(rgb(p.accent))),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child(format!("{cnt} · {}", format_size(kb))),
+                    ),
+            );
+        }
+
+        // Rating distribution
+        let mut rating_card = div()
+            .flex()
+            .flex_col()
+            .w(px(half_w))
+            .p(px(16.0))
+            .gap(px(8.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Répartition des notes"
+                    } else {
+                        "Rating distribution"
+                    }),
+            );
+        let max_r = (0u8..=5)
+            .map(|r| active.iter().filter(|a| a.rating == r).count())
+            .max()
+            .unwrap_or(1)
+            .max(1) as f32;
+        for (r, col) in [
+            (5u8, 0x2B5F56),
+            (4, 0x4B7B70),
+            (3, 0xC49552),
+            (2, 0xB35D4B),
+            (1, 0x8E6D4B),
+            (0, 0x6F6E6A),
+        ] {
+            let cnt = active.iter().filter(|a| a.rating == r).count();
+            let bw = ((cnt as f32 / max_r) * (half_w - 160.0).max(50.0)).max(6.0);
+            let lbl = if r == 0 {
+                if fr { "Sans note" } else { "Unrated" }.to_string()
+            } else {
+                format!("{r} ★")
+            };
+            rating_card = rating_card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_xs()
+                    .child(div().w(px(64.0)).text_color(rgb(p.muted)).child(lbl))
+                    .child(div().h(px(10.0)).w(px(bw)).rounded_md().bg(rgb(col)))
+                    .child(div().text_color(rgb(p.fg)).child(cnt.to_string())),
+            );
+        }
+
+        // Size tiers + Trash button
+        let tiers: [(&str, usize, u32); 4] = [
+            (
+                "< 500 KB",
+                active.iter().filter(|a| a.size_kb < 500).count(),
+                0x6CB3A4,
+            ),
+            (
+                "500 KB – 5 MB",
+                active
+                    .iter()
+                    .filter(|a| (500..5000).contains(&a.size_kb))
+                    .count(),
+                0x2B5F56,
+            ),
+            (
+                "5 – 25 MB",
+                active
+                    .iter()
+                    .filter(|a| (5000..25000).contains(&a.size_kb))
+                    .count(),
+                0x2B4257,
+            ),
+            (
+                "> 25 MB",
+                active.iter().filter(|a| a.size_kb >= 25000).count(),
+                0x8E6D4B,
+            ),
+        ];
+        let max_t = tiers.iter().map(|t| t.1).max().unwrap_or(1).max(1) as f32;
+        let mut tier_card = div()
+            .flex()
+            .flex_col()
+            .w(px(half_w))
+            .p(px(16.0))
+            .gap(px(8.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.fg))
+                            .child(if fr { "Tailles de fichiers" } else { "Size tiers" }),
+                    )
+                    .child(
+                        div()
+                            .id("stat-trash-btn")
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .text_size(px(10.5))
+                            .text_color(rgb(p.muted))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.nav = NavSection::Library;
+                                this.scope = ScopeFilter::Trash;
+                                cx.notify();
+                            }))
+                            .child(if fr {
+                                format!("Corbeille : {trashed_cnt}")
+                            } else {
+                                format!("Trash: {trashed_cnt}")
+                            }),
+                    ),
+            );
+        for (lbl, cnt, col) in tiers {
+            let bw = ((cnt as f32 / max_t) * (half_w - 170.0).max(50.0)).max(6.0);
+            tier_card = tier_card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_xs()
+                    .child(div().w(px(90.0)).text_color(rgb(p.muted)).child(lbl))
+                    .child(div().h(px(10.0)).w(px(bw)).rounded_md().bg(rgb(col)))
+                    .child(div().text_color(rgb(p.fg)).child(cnt.to_string())),
+            );
+        }
+
+        // Metadata coverage (6 sub-cards)
+        let n_act = active.len().max(1) as f32;
+        let cov_items = [
+            (
+                if fr { "Tagués" } else { "Tagged" },
+                active.iter().filter(|a| !a.tags.is_empty()).count(),
+                0x2B5F56,
+            ),
+            (
+                if fr { "Notés" } else { "Rated" },
+                active.iter().filter(|a| a.rating > 0).count(),
+                0xC49552,
+            ),
+            (
+                if fr { "Avec notes" } else { "With notes" },
+                active.iter().filter(|a| !a.notes.is_empty()).count(),
+                0x4C7A8A,
+            ),
+            (
+                if fr { "Palette" } else { "Color palette" },
+                active.iter().filter(|a| !a.palette.is_empty()).count(),
+                0x8E6D4B,
+            ),
+            (
+                "EXIF / Specs",
+                active
+                    .iter()
+                    .filter(|a| a.exif.is_some() || a.dimensions.is_some())
+                    .count(),
+                0x4B7B70,
+            ),
+            (
+                if fr { "Classés" } else { "In folders" },
+                active.iter().filter(|a| a.folder_idx.is_some()).count(),
+                0x7C5C8A,
+            ),
+        ];
+        let mut cov_grid = div().flex().flex_wrap().gap(px(10.0));
+        let cov_sub_w = ((avail_w - 36.0 - 50.0) / 6.0).max(115.0);
+        for (lbl, cnt, col) in cov_items {
+            let pct = ((cnt as f32 / n_act) * 100.0).round() as u32;
+            cov_grid = cov_grid.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(cov_sub_w))
+                    .p(px(10.0))
+                    .gap(px(6.0))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_alt))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .child(div().text_color(rgb(p.muted)).child(lbl))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(format!("{pct}%")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(6.0))
+                            .rounded_md()
+                            .bg(rgb(p.border))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(((cov_sub_w - 20.0) * (cnt as f32 / n_act)).max(4.0)))
+                                    .rounded_md()
+                                    .bg(rgb(col)),
+                            ),
+                    ),
+            );
+        }
+        let cov_card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(18.0))
+            .gap(px(12.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Couverture des métadonnées"
+                    } else {
+                        "Metadata coverage"
+                    }),
+            )
+            .child(cov_grid);
+
+        // Dominant visual colors (STRICTLY excluding Audio/Video)
+        let mut color_map: HashMap<u32, usize> = HashMap::new();
+        for a in &active {
+            if !a.kind.supports_palette() {
+                continue;
+            }
+            for (hex, _cov) in a.palette.iter().take(4) {
+                *color_map.entry(*hex).or_insert(0) += 1;
+            }
+        }
+        let mut dom_colors: Vec<(u32, usize)> = color_map.into_iter().collect();
+        dom_colors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut swatch_row = div().flex().flex_wrap().items_center().gap(px(10.0));
+        for (i, (hex, cnt)) in dom_colors.iter().take(8).enumerate() {
+            let target = *hex;
+            let is_hov = self.hovered_stat_hex == Some(target);
+            swatch_row = swatch_row.child(
+                div()
+                    .id(("stat-col", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(if is_hov { p.accent } else { p.border }))
+                    .bg(rgb(p.surface_alt))
+                    .cursor_pointer()
+                    .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
+                        if *hov {
+                            this.hovered_stat_hex = Some(target);
+                        } else if this.hovered_stat_hex == Some(target) {
+                            this.hovered_stat_hex = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.color_filter_hex = Some(target);
+                        this.show_color_bar = true;
+                        this.nav = NavSection::Library;
+                        cx.notify();
+                    }))
+                    .child(div().w(px(18.0)).h(px(18.0)).rounded_full().bg(rgb(target)))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(p.fg))
+                            .child(format!("#{target:06X} ({cnt})")),
+                    ),
+            );
+        }
+        let media_card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(18.0))
+            .gap(px(12.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.fg))
+                            .child(if fr {
+                                "Couleurs visuelles dominantes"
+                            } else {
+                                "Dominant visual colors"
+                            }),
+                    )
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(
+                        if let Some(hx) = self.hovered_stat_hex {
+                            format!("#{hx:06X}")
+                        } else if fr {
+                            "Hors audio & vidéo".to_string()
+                        } else {
+                            "Excludes audio & video".to_string()
+                        },
+                    )),
+            )
+            .child(swatch_row);
+
+        // Most used tags (clickable -> tag:<tag>)
+        let mut tag_map: HashMap<String, usize> = HashMap::new();
+        for a in &active {
+            for t in &a.tags {
+                *tag_map.entry(t.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut tags_sorted: Vec<(String, usize)> = tag_map.into_iter().collect();
+        tags_sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut tags_wrap = div().flex().flex_wrap().gap(px(8.0));
+        for (i, (tg, cnt)) in tags_sorted.iter().take(10).enumerate() {
+            let q = format!("tag:{tg}");
+            tags_wrap = tags_wrap.child(
+                div()
+                    .id(("stat-tag", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_alt))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.search_query = q.clone();
+                        this.nav = NavSection::Library;
+                        this.scope = ScopeFilter::All;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(p.fg))
+                            .child(format!("#{tg}")),
+                    )
+                    .child(div().text_color(rgb(p.accent)).child(cnt.to_string())),
+            );
+        }
+        let tags_card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .p(px(18.0))
+            .gap(px(10.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Tags les plus utilisés"
+                    } else {
+                        "Most used tags"
+                    }),
+            )
+            .child(tags_wrap);
+
+        // Largest files (top 6 clickable)
+        let mut by_size = active.clone();
+        by_size.sort_by_key(|a| std::cmp::Reverse(a.size_kb));
+        let mut largest_card = div()
+            .flex()
+            .flex_col()
+            .w(px(half_w))
+            .p(px(16.0))
+            .gap(px(7.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Fichiers les plus lourds"
+                    } else {
+                        "Largest files"
+                    }),
+            );
+        for (i, a) in by_size.iter().take(6).enumerate() {
+            let aid = a.id.clone();
+            largest_card = largest_card.child(
+                div()
+                    .id(("stat-big", i))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded_md()
+                    .bg(rgb(p.surface_alt))
+                    .cursor_pointer()
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_asset_id = Some(aid.clone());
+                        this.nav = NavSection::Library;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .w(px(8.0))
+                                    .h(px(8.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(a.kind.badge_color())),
+                            )
+                            .child(div().text_color(rgb(p.fg)).child(a.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.muted))
+                            .child(format_size(a.size_kb)),
+                    ),
+            );
+        }
+
+        // Recently accessed (top 6 clickable)
+        let mut by_recent = active.clone();
+        by_recent.sort_by_key(|a| a.age_days);
+        let mut recent_card = div()
+            .flex()
+            .flex_col()
+            .w(px(half_w))
+            .p(px(16.0))
+            .gap(px(7.0))
+            .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.card_bg))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.fg))
+                    .child(if fr {
+                        "Récemment consultés"
+                    } else {
+                        "Recently accessed"
+                    }),
+            );
+        for (i, a) in by_recent.iter().take(6).enumerate() {
+            let aid = a.id.clone();
+            let age_lbl = if a.age_days == 0 {
+                if fr { "Aujourd’hui" } else { "Today" }.to_string()
+            } else if fr {
+                format!("Il y a {} j", a.age_days)
+            } else {
+                format!("{}d ago", a.age_days)
+            };
+            recent_card = recent_card.child(
+                div()
+                    .id(("stat-rec", i))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded_md()
+                    .bg(rgb(p.surface_alt))
+                    .cursor_pointer()
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_asset_id = Some(aid.clone());
+                        this.nav = NavSection::Library;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .w(px(8.0))
+                                    .h(px(8.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(a.kind.badge_color())),
+                            )
+                            .child(div().text_color(rgb(p.fg)).child(a.name.clone())),
+                    )
+                    .child(div().text_color(rgb(p.muted)).child(age_lbl)),
             );
         }
 
@@ -5976,8 +7338,8 @@ impl SootyApp {
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .p(px(26.0))
-            .gap(px(18.0))
+            .p(px(if self.viewport_w < 980.0 { 16.0 } else { 26.0 }))
+            .gap(px(16.0))
             .child(
                 div()
                     .text_2xl()
@@ -5985,8 +7347,35 @@ impl SootyApp {
                     .text_color(rgb(p.fg))
                     .child(if fr { "Statistiques" } else { "Statistics" }),
             )
-            .child(row)
-            .child(bars)
+            .child(kpi_row)
+            .child(storage_card)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(16.0))
+                    .child(ext_card)
+                    .child(folder_card),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(16.0))
+                    .child(rating_card)
+                    .child(tier_card),
+            )
+            .child(cov_card)
+            .child(media_card)
+            .child(tags_card)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(16.0))
+                    .child(largest_card)
+                    .child(recent_card),
+            )
             .into_any_element()
     }
 
@@ -6398,16 +7787,20 @@ impl SootyApp {
 }
 
 impl Render for SootyApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let vp = window.viewport_size();
+        self.viewport_w = f32::from(vp.width).max(320.0);
+        self.viewport_h = f32::from(vp.height).max(320.0);
+
         let p = self.palette();
         let content = match self.nav {
             NavSection::Library => self.render_library_view(&p, cx),
-            NavSection::Stats => self.render_stats_view(&p),
+            NavSection::Stats => self.render_stats_view(&p, cx),
             NavSection::Help => self.render_help_view(&p),
             NavSection::Settings => self.render_settings_view(&p, cx),
         };
 
-        div()
+        let mut root = div()
             .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
@@ -6418,10 +7811,11 @@ impl Render for SootyApp {
             .size_full()
             .overflow_hidden()
             .bg(rgb(p.bg))
-            .text_color(rgb(p.fg))
-            .child(self.render_sidebar(&p, cx))
-            .child(content)
-            .child(self.render_modal(&p, cx))
+            .text_color(rgb(p.fg));
+        if self.sidebar_visible() {
+            root = root.child(self.render_sidebar(&p, cx));
+        }
+        root.child(content).child(self.render_modal(&p, cx))
     }
 }
 
@@ -6430,10 +7824,10 @@ fn main() {
     Application::new()
         .with_assets(EmbeddedAssets)
         .run(|cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1380.0), px(860.0)), cx);
+            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(900.0), px(560.0))),
+                window_min_size: Some(size(px(720.0), px(480.0))),
                 titlebar: Some(TitlebarOptions {
                     title: Some(SharedString::from("optimal acuity")),
                     ..Default::default()
@@ -6445,6 +7839,6 @@ fn main() {
             cx.open_window(options, |_window, cx| cx.new(SootyApp::new))
                 .expect("Failed to open optimal acuity window");
             cx.activate(true);
-            tracing::info!("optimal acuity UI initialized (1380x860)");
+            tracing::info!("optimal acuity UI initialized (1280x800)");
         });
 }

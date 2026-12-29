@@ -182,20 +182,56 @@ impl AssetKind {
         match self {
             Self::Image => 0x2B5F56,
             Self::Raw => 0x4B7B70,
-            Self::Audio => 0x3C7F73,
+            Self::Audio => 0x7C5C8A,
             Self::Video => 0x2B4257,
-            Self::Model3d => 0x52525B,
+            Self::Model3d => 0x8E6D4B,
             Self::Font => 0x5B6B68,
-            Self::Spreadsheet => 0x2B5F56,
+            Self::Spreadsheet => 0x3D7A5E,
             Self::Pdf => 0xB35D4B,
-            Self::Markdown => 0x4B5563,
-            Self::Ebook => 0x2B4C7E,
+            Self::Markdown => 0x7A7263,
+            Self::Ebook => 0x9E7858,
             Self::Web => 0x4C7A8A,
+        }
+    }
+
+    pub fn label_full(self, fr: bool) -> &'static str {
+        match (self, fr) {
+            (Self::Image, _) => "Images",
+            (Self::Raw, true) => "Photos RAW",
+            (Self::Raw, false) => "RAW Photos",
+            (Self::Audio, _) => "Audio",
+            (Self::Video, true) => "Vidéos",
+            (Self::Video, false) => "Videos",
+            (Self::Model3d, true) => "Modèles 3D",
+            (Self::Model3d, false) => "3D Models",
+            (Self::Font, true) => "Polices",
+            (Self::Font, false) => "Fonts",
+            (Self::Spreadsheet, true) => "Tableurs",
+            (Self::Spreadsheet, false) => "Spreadsheets",
+            (Self::Pdf, _) => "PDF",
+            (Self::Markdown, _) => "Markdown",
+            (Self::Ebook, _) => "E-books",
+            (Self::Web, true) => "Captures web",
+            (Self::Web, false) => "Web clips",
         }
     }
 
     pub fn supports_palette(self) -> bool {
         !matches!(self, Self::Audio | Self::Video)
+    }
+}
+
+pub fn format_total_duration(total_seconds: f32) -> String {
+    let safe = total_seconds.round().max(0.0) as u32;
+    let hours = safe / 3600;
+    let mins = (safe % 3600) / 60;
+    let secs = safe % 60;
+    if hours > 0 {
+        format!("{hours}h {mins:02}m")
+    } else if mins > 0 {
+        format!("{mins}m {secs:02}s")
+    } else {
+        format!("{secs}s")
     }
 }
 
