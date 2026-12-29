@@ -196,7 +196,7 @@ const ARCH_FILES: ArchFile[] = [
     path: 'rust-sooty/Cargo.toml',
     label: 'Cargo.toml',
     content: `[package]
-name = "sooty-vault"
+name = "optimal-acuity"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
@@ -253,10 +253,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: sooty-vault-linux-x64
+            artifact: optimal-acuity-linux-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: sooty-vault-windows-x64.exe
+            artifact: optimal-acuity-windows-x64.exe
     runs-on: \${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -268,7 +268,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: \${{ matrix.artifact }}
-          path: rust-sooty/target/\${{ matrix.target }}/release/sooty-vault*`,
+          path: rust-sooty/target/\${{ matrix.target }}/release/optimal-acuity*`,
   },
   {
     path: 'team.md',

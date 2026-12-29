@@ -1894,7 +1894,7 @@ impl SootyApp {
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(p.fg))
-                        .child("sooty-vault · v0.1.0"),
+                        .child("optimal-acuity · v0.1.0"),
                 )
                 .child(div().text_xs().text_color(rgb(p.muted)).child(format!(
                     "OS: {} · Arch: {} · Renderer: GPUI 0.2",

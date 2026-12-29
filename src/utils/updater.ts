@@ -323,7 +323,7 @@ export function buildInstallInstructions(
   const isDirectRelease = Boolean(version?.source === 'release' && artifact && !artifact.requiresGitHubAuth);
 
   if (platform === 'windows') {
-    const artifactName = artifact?.name ?? 'sooty-vault-windows-x64.exe';
+    const artifactName = artifact?.name ?? 'optimal-acuity-windows-x64.exe';
     if (isDirectRelease && artifact) {
       const oneLiner = `$d="$env:LOCALAPPDATA\\optimal-acuity"; New-Item -ItemType Directory -Force $d | Out-Null; $p="$d\\optimal-acuity.exe"; Invoke-WebRequest -Uri "${artifact.downloadUrl}" -OutFile $p; Unblock-File $p; Start-Process $p`;
       const scriptContent = [
@@ -381,7 +381,7 @@ export function buildInstallInstructions(
   }
 
   // Linux installer (bash)
-  const artifactName = artifact?.name ?? 'sooty-vault-linux-x64';
+  const artifactName = artifact?.name ?? 'optimal-acuity-linux-x64';
   if (isDirectRelease && artifact) {
     const oneLiner = `mkdir -p "$HOME/.local/bin" && curl -fSL "${artifact.downloadUrl}" -o "$HOME/.local/bin/optimal-acuity" && chmod +x "$HOME/.local/bin/optimal-acuity" && "$HOME/.local/bin/optimal-acuity" &`;
     const scriptContent = [
@@ -411,7 +411,7 @@ export function buildInstallInstructions(
   const ghDownload = runArg
     ? `gh run download ${runArg} -R ${GITHUB_REPO} -n ${artifactName} -D "$TMP"`
     : `gh run download -R ${GITHUB_REPO} -n ${artifactName} -D "$TMP"`;
-  const oneLiner = `TMP=$(mktemp -d) && ${ghDownload} && mkdir -p "$HOME/.local/bin" && install -m 755 "$TMP"/sooty-vault* "$HOME/.local/bin/optimal-acuity" && rm -rf "$TMP" && nohup "$HOME/.local/bin/optimal-acuity" >/dev/null 2>&1 &`;
+  const oneLiner = `TMP=$(mktemp -d) && ${ghDownload} && mkdir -p "$HOME/.local/bin" && install -m 755 "$TMP"/optimal-acuity* "$HOME/.local/bin/optimal-acuity" && rm -rf "$TMP" && nohup "$HOME/.local/bin/optimal-acuity" >/dev/null 2>&1 &`;
   const scriptContent = [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
@@ -425,7 +425,7 @@ export function buildInstallInstructions(
     '  exit 1',
     'fi',
     ghDownload,
-    'BIN="$(find "$TMP" -type f -name "sooty-vault*" | head -n 1)"',
+    'BIN="$(find "$TMP" -type f -name "optimal-acuity*" | head -n 1)"',
     'if [ -z "$BIN" ]; then',
     '  echo "Binary not found inside artifact."',
     '  exit 1',

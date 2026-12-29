@@ -21,8 +21,8 @@ test('detectClientPlatform identifies Windows, Linux, macOS, and Android safely'
 });
 
 test('classifyArtifactPlatform maps binary artifact names to OS targets', () => {
-  assert.equal(classifyArtifactPlatform('sooty-vault-windows-x64.exe'), 'windows');
-  assert.equal(classifyArtifactPlatform('sooty-vault-linux-x64'), 'linux');
+  assert.equal(classifyArtifactPlatform('optimal-acuity-windows-x64.exe'), 'windows');
+  assert.equal(classifyArtifactPlatform('optimal-acuity-linux-x64'), 'linux');
   assert.equal(classifyArtifactPlatform('optimal-acuity-x86_64.AppImage'), 'linux');
   assert.equal(classifyArtifactPlatform('optimal-acuity-setup.msi'), 'windows');
   assert.equal(classifyArtifactPlatform('optimal-acuity.dmg'), 'macos');
@@ -82,9 +82,9 @@ test('parseLatestRelease skips drafts and parses valid assets', () => {
     assets: [
       {
         id: 1,
-        name: 'sooty-vault-linux-x64',
+        name: 'optimal-acuity-linux-x64',
         size: 123456,
-        browser_download_url: `https://github.com/${GITHUB_REPO}/releases/download/v0.2.0/sooty-vault-linux-x64`,
+        browser_download_url: `https://github.com/${GITHUB_REPO}/releases/download/v0.2.0/optimal-acuity-linux-x64`,
       },
       {
         id: 2,
@@ -118,18 +118,18 @@ test('buildInstallInstructions outputs fluid Linux bash and Windows powershell c
     artifacts: [
       {
         id: '1',
-        name: 'sooty-vault-linux-x64',
+        name: 'optimal-acuity-linux-x64',
         platform: 'linux' as const,
         sizeBytes: 5000,
-        downloadUrl: `https://github.com/${GITHUB_REPO}/releases/download/v1.0.0/sooty-vault-linux-x64`,
+        downloadUrl: `https://github.com/${GITHUB_REPO}/releases/download/v1.0.0/optimal-acuity-linux-x64`,
         requiresGitHubAuth: false,
       },
       {
         id: '2',
-        name: 'sooty-vault-windows-x64.exe',
+        name: 'optimal-acuity-windows-x64.exe',
         platform: 'windows' as const,
         sizeBytes: 6000,
-        downloadUrl: `https://github.com/${GITHUB_REPO}/releases/download/v1.0.0/sooty-vault-windows-x64.exe`,
+        downloadUrl: `https://github.com/${GITHUB_REPO}/releases/download/v1.0.0/optimal-acuity-windows-x64.exe`,
         requiresGitHubAuth: false,
       },
     ],
@@ -161,8 +161,8 @@ test('checkForGitHubUpdates handles successful actions run and sanitizeUpdaterPr
       return new Response(
         JSON.stringify({
           artifacts: [
-            { id: 10, name: 'sooty-vault-linux-x64', size_in_bytes: 99999, expired: false },
-            { id: 11, name: 'sooty-vault-windows-x64.exe', size_in_bytes: 88888, expired: false },
+            { id: 10, name: 'optimal-acuity-linux-x64', size_in_bytes: 99999, expired: false },
+            { id: 11, name: 'optimal-acuity-windows-x64.exe', size_in_bytes: 88888, expired: false },
           ],
         }),
         { status: 200 }
