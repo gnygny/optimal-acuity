@@ -170,8 +170,7 @@ fn parse_single_record(v: &Value, seq: u32) -> Option<LibraryAsset> {
 }
 
 pub fn parse_eagle_json(raw: &str, seq_start: u32) -> Result<Vec<LibraryAsset>, String> {
-    let val: Value =
-        serde_json::from_str(raw).map_err(|e| format!("Invalid Eagle JSON: {e}"))?;
+    let val: Value = serde_json::from_str(raw).map_err(|e| format!("Invalid Eagle JSON: {e}"))?;
     let mut out = Vec::new();
     let mut seq = seq_start;
     match &val {

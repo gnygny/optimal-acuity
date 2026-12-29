@@ -1411,7 +1411,13 @@ impl SootyApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(div().w(px(11.0)).h(px(11.0)).rounded_full().bg(rgb(p.accent)))
+                            .child(
+                                div()
+                                    .w(px(11.0))
+                                    .h(px(11.0))
+                                    .rounded_full()
+                                    .bg(rgb(p.accent)),
+                            )
                             .child(if fr { "Thèmes" } else { "Themes" }),
                     )
                     .child(
@@ -1641,8 +1647,12 @@ impl SootyApp {
         let progress = (self.audio_time_sec / dur).clamp(0.0, 1.0);
         let bar_zone = if height > 190.0 { 102.0 } else { 76.0 };
         let mirror_zone = if height > 190.0 { 20.0 } else { 14.0 };
-        let (env, fft, peaks) =
-            build_spectrum_64(AUDIO_SPECTRUM, self.audio_time_sec, playing, self.spectrum_mode);
+        let (env, fft, peaks) = build_spectrum_64(
+            AUDIO_SPECTRUM,
+            self.audio_time_sec,
+            playing,
+            self.spectrum_mode,
+        );
         let dark = self.dark_mode;
         let spec_zone = bar_zone + mirror_zone;
         let spec_canvas = canvas(
@@ -2609,7 +2619,14 @@ impl SootyApp {
         let fr = self.is_fr;
         let preset_names: &[&str] = if fr {
             &[
-                "Pin", "Sauge", "Marine", "Ambre", "Lin", "Ardoise", "Anthracite", "Cobalt",
+                "Pin",
+                "Sauge",
+                "Marine",
+                "Ambre",
+                "Lin",
+                "Ardoise",
+                "Anthracite",
+                "Cobalt",
             ]
         } else {
             &[
@@ -4852,11 +4869,7 @@ impl SootyApp {
                     .h(px(if is_hov { 34.0 } else { 32.0 }))
                     .rounded_full()
                     .border_2()
-                    .border_color(rgb(if is_act || is_hov {
-                        p.accent
-                    } else {
-                        ring_col
-                    }))
+                    .border_color(rgb(if is_act || is_hov { p.accent } else { ring_col }))
                     .bg(rgb(target))
                     .cursor_pointer()
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -4936,39 +4949,40 @@ impl SootyApp {
                     .find(|(c, _)| *c == hov_hex)
                     .map(|(_, c)| *c)
                     .unwrap_or(0);
-                pal_box = pal_box.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .px(px(9.0))
-                        .py(px(4.0))
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .bg(rgb(p.surface_alt))
-                        .child(
-                            div()
-                                .w(px(11.0))
-                                .h(px(11.0))
-                                .rounded_full()
-                                .bg(rgb(hov_hex)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(p.fg))
-                                .child(format!("#{hov_hex:06X} · {cov}%")),
-                        )
-                        .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
-                            if fr {
-                                "Cliquer pour filtrer"
-                            } else {
-                                "Click to filter"
-                            },
-                        )),
-                );
+                pal_box =
+                    pal_box.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt))
+                            .child(
+                                div()
+                                    .w(px(11.0))
+                                    .h(px(11.0))
+                                    .rounded_full()
+                                    .bg(rgb(hov_hex)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(format!("#{hov_hex:06X} · {cov}%")),
+                            )
+                            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                                if fr {
+                                    "Cliquer pour filtrer"
+                                } else {
+                                    "Click to filter"
+                                },
+                            )),
+                    );
             }
             panel = panel.child(pal_box);
         }
@@ -6500,7 +6514,11 @@ impl SootyApp {
                 0x2B4257,
             ),
             (
-                if fr { "Durée média" } else { "Media duration" },
+                if fr {
+                    "Durée média"
+                } else {
+                    "Media duration"
+                },
                 format_total_duration(total_dur),
                 None,
                 0x7C5C8A,
@@ -6553,11 +6571,13 @@ impl SootyApp {
                         .child(val),
                 );
             if let Some(sc) = target_scope {
-                card = card.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                    this.nav = NavSection::Library;
-                    this.scope = sc;
-                    cx.notify();
-                }));
+                card = card
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.nav = NavSection::Library;
+                        this.scope = sc;
+                        cx.notify();
+                    }));
             }
             kpi_row = kpi_row.child(card);
         }
@@ -6655,10 +6675,8 @@ impl SootyApp {
             e.0 += 1;
             e.1 += a.size_kb;
         }
-        let mut ext_list: Vec<(String, usize, u64)> = ext_map
-            .into_iter()
-            .map(|(k, (c, kb))| (k, c, kb))
-            .collect();
+        let mut ext_list: Vec<(String, usize, u64)> =
+            ext_map.into_iter().map(|(k, (c, kb))| (k, c, kb)).collect();
         ext_list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
         let max_ext = ext_list.first().map(|e| e.1).unwrap_or(1).max(1) as f32;
         let ext_colors = [
@@ -6888,7 +6906,11 @@ impl SootyApp {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(p.fg))
-                            .child(if fr { "Tailles de fichiers" } else { "Size tiers" }),
+                            .child(if fr {
+                                "Tailles de fichiers"
+                            } else {
+                                "Size tiers"
+                            }),
                     )
                     .child(
                         div()
