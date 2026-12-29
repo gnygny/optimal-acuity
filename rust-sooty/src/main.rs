@@ -22,6 +22,7 @@ enum ScopeFilter {
     Duplicates,
     Trash,
     Folder(usize),
+    Smart(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,9 +30,18 @@ enum FormatFilter {
     All,
     Image,
     Raw,
+    Video,
     Audio,
     Model3d,
+    Font,
     Doc,
+    Web,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewMode {
+    Grid,
+    List,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,6 +135,7 @@ struct Palette {
     accent_fg: u32,
     hover_bg: u32,
     active_bg: u32,
+    selected_bg: u32,
     warn: u32,
 }
 
@@ -133,6 +144,19 @@ const FOLDERS: &[(&str, &str)] = &[
     ("Photographie & RAW", "Photography & RAW"),
     ("Audio & 3D", "Audio & 3D"),
     ("Notes & Références", "Notes & References"),
+];
+
+const SMART_FOLDERS: &[(&str, &str)] = &[
+    ("Cette semaine", "This Week"),
+    ("Bien notés (5★)", "Top Rated (5★)"),
+    ("RAW & 3D", "RAW & 3D"),
+    ("Audio", "Audio"),
+    ("Avec notes", "With Notes"),
+];
+
+const AUDIO_WAVEFORM: [f32; 18] = [
+    0.28, 0.52, 0.78, 0.44, 0.92, 0.65, 0.36, 0.84, 0.58, 0.74, 0.40, 0.96, 0.62, 0.48, 0.80, 0.34,
+    0.68, 0.46,
 ];
 
 fn seed_assets() -> Vec<LibraryAsset> {
@@ -438,6 +462,7 @@ struct SootyApp {
     nav: NavSection,
     scope: ScopeFilter,
     format_filter: FormatFilter,
+    view_mode: ViewMode,
     sort_mode: SortMode,
     settings_tab: SettingsTab,
     dark_mode: bool,
@@ -456,6 +481,7 @@ impl SootyApp {
             nav: NavSection::Library,
             scope: ScopeFilter::All,
             format_filter: FormatFilter::All,
+            view_mode: ViewMode::Grid,
             sort_mode: SortMode::Recent,
             settings_tab: SettingsTab::General,
             dark_mode: false,
@@ -483,6 +509,7 @@ impl SootyApp {
                 accent_fg: 0x0D1715,
                 hover_bg: 0x22272F,
                 active_bg: 0x262D36,
+                selected_bg: 0x1B2B28,
                 warn: 0xE3B478,
             }
         } else {
@@ -498,6 +525,7 @@ impl SootyApp {
                 accent_fg: 0xFFFFFF,
                 hover_bg: 0xE7E3DA,
                 active_bg: 0xE2DDD2,
+                selected_bg: 0xEBF3F1,
                 warn: 0xB35D4B,
             }
         }
@@ -516,6 +544,20 @@ impl SootyApp {
             .filter(|a| !a.trashed && a.sha256_tag == sha_tag)
             .count()
             > 1
+    }
+
+    fn matches_smart_folder(asset: &LibraryAsset, idx: usize) -> bool {
+        if asset.trashed {
+            return false;
+        }
+        match idx {
+            0 => asset.recent,
+            1 => asset.rating == 5,
+            2 => matches!(asset.kind, AssetKind::Raw | AssetKind::Model3d),
+            3 => asset.kind == AssetKind::Audio,
+            4 => !asset.notes.is_empty(),
+            _ => false,
+        }
     }
 
     fn scope_count(&self, scope: ScopeFilter) -> usize {
@@ -538,6 +580,11 @@ impl SootyApp {
                 .iter()
                 .filter(|a| !a.trashed && a.folder_idx == Some(idx))
                 .count(),
+            ScopeFilter::Smart(idx) => self
+                .assets
+                .iter()
+                .filter(|a| Self::matches_smart_folder(a, idx))
+                .count(),
         }
     }
 
@@ -553,6 +600,7 @@ impl SootyApp {
                     ScopeFilter::Duplicates => !a.trashed && self.is_duplicate(a.sha256_tag),
                     ScopeFilter::Trash => a.trashed,
                     ScopeFilter::Folder(idx) => !a.trashed && a.folder_idx == Some(idx),
+                    ScopeFilter::Smart(idx) => Self::matches_smart_folder(a, idx),
                 };
                 if !in_scope {
                     return false;
@@ -561,21 +609,24 @@ impl SootyApp {
                     FormatFilter::All => true,
                     FormatFilter::Image => a.kind == AssetKind::Image,
                     FormatFilter::Raw => a.kind == AssetKind::Raw,
+                    FormatFilter::Video => a.kind == AssetKind::Video,
                     FormatFilter::Audio => a.kind == AssetKind::Audio,
                     FormatFilter::Model3d => a.kind == AssetKind::Model3d,
+                    FormatFilter::Font => a.kind == AssetKind::Font,
                     FormatFilter::Doc => a.kind == AssetKind::Doc,
+                    FormatFilter::Web => a.kind == AssetKind::Web,
                 }
             })
             .cloned()
             .collect();
 
         match self.sort_mode {
-            SortMode::Recent => items.sort_by_key(|a| (!a.recent, a.name)),
+            SortMode::Recent => items.sort_by_key(|a| (!a.recent, a.name.to_ascii_lowercase())),
             SortMode::Rating => {
-                items.sort_by(|a, b| b.rating.cmp(&a.rating).then(a.name.cmp(b.name)));
+                items.sort_by_key(|a| (std::cmp::Reverse(a.rating), a.name.to_ascii_lowercase()));
             }
             SortMode::Size => items.sort_by_key(|a| std::cmp::Reverse(a.size_kb)),
-            SortMode::Name => items.sort_by(|a, b| a.name.cmp(b.name)),
+            SortMode::Name => items.sort_by_key(|a| a.name.to_ascii_lowercase()),
         }
         items
     }
@@ -660,7 +711,42 @@ impl SootyApp {
                         this.scope = scope;
                         cx.notify();
                     }))
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(div().flex_1().min_w_0().child(label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .child(count.to_string()),
+                    ),
+            );
+        }
+
+        let mut smart_list = div().flex().flex_col().gap(px(2.0)).pt(px(4.0));
+        for (idx, (fr_name, en_name)) in SMART_FOLDERS.iter().enumerate() {
+            let scope = ScopeFilter::Smart(idx);
+            let active = self.nav == NavSection::Library && self.scope == scope;
+            let count = self.scope_count(scope);
+            let label = if fr { *fr_name } else { *en_name };
+            smart_list = smart_list.child(
+                div()
+                    .id(("smart-btn", idx))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(rgb(if active { p.active_bg } else { p.sidebar_bg }))
+                    .text_color(rgb(if active { p.fg } else { p.muted }))
+                    .hover(move |s| s.bg(rgb(hover_bg)))
+                    .text_sm()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.nav = NavSection::Library;
+                        this.scope = scope;
+                        cx.notify();
+                    }))
+                    .child(div().flex_1().min_w_0().child(label))
                     .child(
                         div()
                             .text_xs()
@@ -798,6 +884,28 @@ impl SootyApp {
                                     .child(if fr { "DOSSIERS" } else { "FOLDERS" }),
                             )
                             .child(folder_list),
+                    )
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(rgb(p.border))
+                            .pt(px(10.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .px(px(10.0))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.muted))
+                                    .child(if fr {
+                                        "DOSSIERS INTELLIGENTS"
+                                    } else {
+                                        "SMART FOLDERS"
+                                    }),
+                            )
+                            .child(smart_list),
                     ),
             )
             .child(
@@ -865,6 +973,210 @@ impl SootyApp {
             .into_any_element()
     }
 
+    fn render_asset_preview(&self, asset: &LibraryAsset, p: &Palette, tall: bool) -> AnyElement {
+        let preview_h = if tall { 92.0 } else { 64.0 };
+        let bar_zone = if tall { 56.0 } else { 36.0 };
+
+        match asset.kind {
+            AssetKind::Image | AssetKind::Raw => {
+                let mut bands = div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .h(px(preview_h))
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(p.border));
+                for hex in asset.palette {
+                    bands = bands.child(div().flex_1().h_full().bg(rgb(*hex)));
+                }
+                bands.into_any_element()
+            }
+            AssetKind::Audio => {
+                let mut wave = div()
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .justify_between()
+                    .gap(px(2.0))
+                    .w_full()
+                    .h(px(bar_zone));
+                for amp in AUDIO_WAVEFORM {
+                    let bar_h = (amp * bar_zone).max(6.0);
+                    wave = wave.child(
+                        div()
+                            .flex_1()
+                            .h(px(bar_h))
+                            .rounded_md()
+                            .bg(rgb(asset.kind.badge_color())),
+                    );
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .w_full()
+                    .h(px(preview_h))
+                    .p(px(8.0))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_alt))
+                    .child(wave)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .child("60Hz · 1kHz · 16kHz")
+                            .child("0:29"),
+                    )
+                    .into_any_element()
+            }
+            AssetKind::Video => div()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .w_full()
+                .h(px(preview_h))
+                .p(px(8.0))
+                .rounded_lg()
+                .bg(rgb(0x1E2630))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xF4F4F5))
+                        .child("▶  0:42 · 4K"),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.0))
+                        .rounded_md()
+                        .bg(rgb(0x3A4654))
+                        .child(div().w(px(72.0)).h(px(4.0)).rounded_md().bg(rgb(0x6CB3A4))),
+                )
+                .into_any_element(),
+            AssetKind::Font => div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .h(px(preview_h))
+                .px(px(12.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface_alt))
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(p.fg))
+                        .child("Aa"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(p.muted))
+                        .child("A g Q 8 & ? r"),
+                )
+                .into_any_element(),
+            AssetKind::Model3d => div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(2.0))
+                .w_full()
+                .h(px(preview_h))
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(if self.dark_mode { 0x24211D } else { 0xEFEBE4 }))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(asset.kind.badge_color()))
+                        .child("◇ 3D"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(p.muted))
+                        .child("LOD0 · PBR / Clay"),
+                )
+                .into_any_element(),
+            AssetKind::Doc => {
+                let (badge, line_a, line_b) = match asset.ext {
+                    "pdf" => ("PDF", "p.3 · \"contour\" indexed", "7 pages · OCR ok"),
+                    "md" => ("MD", "# Seasonal Catalogue", "## Color & paper notes"),
+                    "csv" => ("CSV", "col D · =SUM(D2:D405)", "128,420 structured rows"),
+                    "epub" => ("EPUB", "Ch. 4 · Floating World", "26% reading progress"),
+                    _ => ("DOC", "Indexed document", "Local metadata ready"),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(2.0))
+                    .w_full()
+                    .h(px(preview_h))
+                    .px(px(10.0))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_alt))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(asset.kind.badge_color()))
+                            .child(badge),
+                    )
+                    .child(div().text_xs().text_color(rgb(p.fg)).child(line_a))
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(line_b))
+                    .into_any_element()
+            }
+            AssetKind::Web => div()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(4.0))
+                .w_full()
+                .h(px(preview_h))
+                .px(px(10.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(if self.dark_mode { 0x1D282D } else { 0xEAF0F2 }))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(asset.kind.badge_color()))
+                        .child("● ● ●  halden.studio"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(p.muted))
+                        .child("Source URL preserved"),
+                )
+                .into_any_element(),
+        }
+    }
+
     fn render_library_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let fr = self.is_fr;
         let hover_bg = p.hover_bg;
@@ -874,9 +1186,12 @@ impl SootyApp {
             (FormatFilter::All, "ALL"),
             (FormatFilter::Image, "IMG"),
             (FormatFilter::Raw, "RAW"),
+            (FormatFilter::Video, "VIDEO"),
             (FormatFilter::Audio, "AUDIO"),
             (FormatFilter::Model3d, "3D"),
+            (FormatFilter::Font, "FONT"),
             (FormatFilter::Doc, "DOC"),
+            (FormatFilter::Web, "WEB"),
         ];
 
         let mut filter_bar = div().flex().flex_wrap().items_center().gap(px(6.0));
@@ -914,111 +1229,232 @@ impl SootyApp {
             (SortMode::Name, false) => "Sort: Name",
         };
 
-        let mut grid = div().flex().flex_wrap().gap(px(12.0));
-        for (idx, asset) in items.iter().enumerate() {
-            let asset_id = asset.id;
-            let selected = self.selected_asset_id == Some(asset_id);
-            let is_dup = !asset.trashed && self.is_duplicate(asset.sha256_tag);
+        let content_area: AnyElement = match self.view_mode {
+            ViewMode::Grid => {
+                let mut grid = div().flex().flex_wrap().gap(px(12.0));
+                for (idx, asset) in items.iter().enumerate() {
+                    let asset_id = asset.id;
+                    let selected = self.selected_asset_id == Some(asset_id);
+                    let is_dup = !asset.trashed && self.is_duplicate(asset.sha256_tag);
 
-            let mut swatch_row = div().flex().items_center().gap(px(4.0));
-            if asset.kind.supports_palette() {
-                for hex in asset.palette {
-                    swatch_row = swatch_row.child(
+                    let mut swatch_row = div().flex().items_center().gap(px(4.0));
+                    if asset.kind.supports_palette() {
+                        for hex in asset.palette {
+                            swatch_row = swatch_row.child(
+                                div()
+                                    .w(px(12.0))
+                                    .h(px(10.0))
+                                    .rounded_md()
+                                    .bg(rgb(*hex))
+                                    .border_1()
+                                    .border_color(rgb(p.border)),
+                            );
+                        }
+                    }
+
+                    let stars = format!("{}/5 ★", asset.rating);
+                    let mut badges = div().flex().items_center().gap(px(6.0)).child(
                         div()
-                            .w(px(14.0))
-                            .h(px(10.0))
+                            .px(px(7.0))
+                            .py(px(2.0))
                             .rounded_md()
-                            .bg(rgb(*hex))
+                            .bg(rgb(asset.kind.badge_color()))
+                            .text_color(rgb(0xFFFFFF))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(asset.kind.label()),
+                    );
+                    if is_dup {
+                        badges = badges.child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded_md()
+                                .bg(rgb(p.surface_alt))
+                                .text_color(rgb(p.warn))
+                                .text_xs()
+                                .child(if fr { "doublon" } else { "dup" }),
+                        );
+                    }
+
+                    let mut tag_row = div().flex().flex_wrap().gap(px(4.0));
+                    for tag in asset.tags.iter().take(3) {
+                        tag_row = tag_row.child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded_md()
+                                .bg(rgb(p.surface_alt))
+                                .text_xs()
+                                .text_color(rgb(p.muted))
+                                .child(format!("#{tag}")),
+                        );
+                    }
+
+                    grid = grid.child(
+                        div()
+                            .id(("asset-card", idx))
+                            .flex()
+                            .flex_col()
+                            .w(px(220.0))
+                            .p(px(12.0))
+                            .gap(px(8.0))
+                            .rounded_xl()
                             .border_1()
-                            .border_color(rgb(p.border)),
+                            .border_color(rgb(if selected { p.accent } else { p.border }))
+                            .bg(rgb(if selected { p.selected_bg } else { p.card_bg }))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(surface_alt)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_asset_id = Some(asset_id);
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(badges)
+                                    .child(div().text_xs().text_color(rgb(p.muted)).child(stars)),
+                            )
+                            .child(self.render_asset_preview(asset, p, false))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(asset.name),
+                            )
+                            .child(div().text_xs().text_color(rgb(p.muted)).child(asset.meta))
+                            .child(tag_row)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pt(px(2.0))
+                                    .child(div().text_xs().text_color(rgb(p.muted)).child(format!(
+                                        "{} · {}",
+                                        asset.ext,
+                                        format_size(asset.size_kb)
+                                    )))
+                                    .child(swatch_row),
+                            ),
                     );
                 }
+                grid.into_any_element()
             }
-
-            let stars = format!("{}/5 ★", asset.rating);
-            let mut badges = div().flex().items_center().gap(px(6.0)).child(
-                div()
-                    .px(px(7.0))
-                    .py(px(2.0))
-                    .rounded_md()
-                    .bg(rgb(asset.kind.badge_color()))
-                    .text_color(rgb(0xFFFFFF))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(asset.kind.label()),
-            );
-            if is_dup {
-                badges = badges.child(
-                    div()
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded_md()
-                        .bg(rgb(p.surface_alt))
-                        .text_color(rgb(p.warn))
-                        .text_xs()
-                        .child(if fr { "doublon" } else { "dup" }),
-                );
-            }
-
-            grid = grid.child(
-                div()
-                    .id(("asset-card", idx))
-                    .flex()
-                    .flex_col()
-                    .w(px(248.0))
-                    .p(px(14.0))
-                    .gap(px(8.0))
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(rgb(if selected { p.accent } else { p.border }))
-                    .bg(rgb(p.card_bg))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(surface_alt)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_asset_id = Some(asset_id);
-                        cx.notify();
-                    }))
-                    .child(
+            ViewMode::List => {
+                let mut rows = div().flex().flex_col().gap(px(6.0)).w_full();
+                for (idx, asset) in items.iter().enumerate() {
+                    let asset_id = asset.id;
+                    let selected = self.selected_asset_id == Some(asset_id);
+                    let is_dup = !asset.trashed && self.is_duplicate(asset.sha256_tag);
+                    let folder_name = match asset.folder_idx {
+                        Some(f_idx) => {
+                            if fr {
+                                FOLDERS[f_idx].0
+                            } else {
+                                FOLDERS[f_idx].1
+                            }
+                        }
+                        None => {
+                            if fr {
+                                "Non trié"
+                            } else {
+                                "Unsorted"
+                            }
+                        }
+                    };
+                    rows = rows.child(
                         div()
+                            .id(("asset-row", idx))
                             .flex()
+                            .flex_row()
                             .items_center()
                             .justify_between()
-                            .child(badges)
-                            .child(div().text_xs().text_color(rgb(p.muted)).child(stars)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(p.fg))
-                            .child(asset.name),
-                    )
-                    .child(div().text_xs().text_color(rgb(p.muted)).child(asset.meta))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .pt(px(2.0))
-                            .child(div().text_xs().text_color(rgb(p.muted)).child(format!(
-                                "{} · {}",
-                                asset.ext,
-                                format_size(asset.size_kb)
-                            )))
-                            .child(swatch_row),
-                    ),
-            );
-        }
+                            .gap(px(12.0))
+                            .w_full()
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(if selected { p.accent } else { p.border }))
+                            .bg(rgb(if selected { p.selected_bg } else { p.card_bg }))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(surface_alt)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_asset_id = Some(asset_id);
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .px(px(7.0))
+                                            .py(px(2.0))
+                                            .rounded_md()
+                                            .bg(rgb(asset.kind.badge_color()))
+                                            .text_color(rgb(0xFFFFFF))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(asset.kind.label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(p.fg))
+                                            .child(asset.name),
+                                    )
+                                    .child(if is_dup {
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.0))
+                                            .rounded_md()
+                                            .bg(rgb(p.surface_alt))
+                                            .text_xs()
+                                            .text_color(rgb(p.warn))
+                                            .child(if fr { "doublon" } else { "dup" })
+                                            .into_any_element()
+                                    } else {
+                                        div().into_any_element()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(14.0))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .child(folder_name)
+                                    .child(format!("{}/5 ★", asset.rating))
+                                    .child(format_size(asset.size_kb)),
+                            ),
+                    );
+                }
+                rows.into_any_element()
+            }
+        };
 
+        let grid_active = self.view_mode == ViewMode::Grid;
+        let list_active = self.view_mode == ViewMode::List;
         let main_col = div()
             .id("library-scroll")
             .flex()
             .flex_col()
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .overflow_y_scroll()
             .p(px(22.0))
             .gap(px(16.0))
@@ -1049,27 +1485,85 @@ impl SootyApp {
                     )
                     .child(
                         div()
-                            .id("sort-cycle")
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .bg(rgb(p.card_bg))
-                            .text_xs()
-                            .text_color(rgb(p.fg))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(hover_bg)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sort_mode = match this.sort_mode {
-                                    SortMode::Recent => SortMode::Rating,
-                                    SortMode::Rating => SortMode::Size,
-                                    SortMode::Size => SortMode::Name,
-                                    SortMode::Name => SortMode::Recent,
-                                };
-                                cx.notify();
-                            }))
-                            .child(sort_label),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("view-grid")
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(rgb(if grid_active {
+                                        p.accent
+                                    } else {
+                                        p.border
+                                    }))
+                                    .bg(rgb(if grid_active { p.accent } else { p.card_bg }))
+                                    .text_xs()
+                                    .text_color(rgb(if grid_active {
+                                        p.accent_fg
+                                    } else {
+                                        p.muted
+                                    }))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.view_mode = ViewMode::Grid;
+                                        cx.notify();
+                                    }))
+                                    .child(if fr { "Grille" } else { "Grid" }),
+                            )
+                            .child(
+                                div()
+                                    .id("view-list")
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(rgb(if list_active {
+                                        p.accent
+                                    } else {
+                                        p.border
+                                    }))
+                                    .bg(rgb(if list_active { p.accent } else { p.card_bg }))
+                                    .text_xs()
+                                    .text_color(rgb(if list_active {
+                                        p.accent_fg
+                                    } else {
+                                        p.muted
+                                    }))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.view_mode = ViewMode::List;
+                                        cx.notify();
+                                    }))
+                                    .child(if fr { "Liste" } else { "List" }),
+                            )
+                            .child(
+                                div()
+                                    .id("sort-cycle")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .bg(rgb(p.card_bg))
+                                    .text_xs()
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(hover_bg)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sort_mode = match this.sort_mode {
+                                            SortMode::Recent => SortMode::Rating,
+                                            SortMode::Rating => SortMode::Size,
+                                            SortMode::Size => SortMode::Name,
+                                            SortMode::Name => SortMode::Recent,
+                                        };
+                                        cx.notify();
+                                    }))
+                                    .child(sort_label),
+                            ),
                     ),
             )
             .child(filter_bar)
@@ -1089,8 +1583,17 @@ impl SootyApp {
                     })
                     .into_any_element()
             } else {
-                grid.into_any_element()
+                content_area
             });
+
+        let main_wrapper = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(main_col);
 
         let mut layout = div()
             .flex()
@@ -1098,7 +1601,8 @@ impl SootyApp {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(main_col);
+            .overflow_hidden()
+            .child(main_wrapper);
 
         if let Some(sel_id) = self.selected_asset_id {
             if let Some(asset) = self.assets.iter().find(|a| a.id == sel_id).cloned() {
@@ -1159,6 +1663,64 @@ impl SootyApp {
             );
         }
 
+        let asset_id = asset.id;
+        let mut folder_btns = div().flex().flex_wrap().gap(px(6.0)).child(
+            div()
+                .id("move-unsorted")
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if asset.folder_idx.is_none() {
+                    p.accent
+                } else {
+                    p.border
+                }))
+                .bg(rgb(if asset.folder_idx.is_none() {
+                    p.accent
+                } else {
+                    p.surface_alt
+                }))
+                .text_color(rgb(if asset.folder_idx.is_none() {
+                    p.accent_fg
+                } else {
+                    p.muted
+                }))
+                .text_xs()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(target) = this.assets.iter_mut().find(|a| a.id == asset_id) {
+                        target.folder_idx = None;
+                    }
+                    cx.notify();
+                }))
+                .child(if fr { "Non trié" } else { "Unsorted" }),
+        );
+        for (idx, (fr_name, en_name)) in FOLDERS.iter().enumerate() {
+            let active = asset.folder_idx == Some(idx);
+            let label = if fr { *fr_name } else { *en_name };
+            folder_btns = folder_btns.child(
+                div()
+                    .id(("move-folder", idx))
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(if active { p.accent } else { p.border }))
+                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
+                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(target) = this.assets.iter_mut().find(|a| a.id == asset_id) {
+                            target.folder_idx = Some(idx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+
         let mut tags_row = div().flex().flex_wrap().gap(px(6.0));
         for tag in asset.tags {
             tags_row = tags_row.child(
@@ -1173,19 +1735,15 @@ impl SootyApp {
             );
         }
 
-        let asset_id = asset.id;
         let trashed = asset.trashed;
-        let mut panel = div()
-            .id("inspector-panel")
+        let mut inner = div()
+            .id("inspector-scroll")
             .flex()
             .flex_col()
-            .w(px(292.0))
-            .flex_shrink_0()
-            .h_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .overflow_y_scroll()
-            .bg(rgb(p.sidebar_bg))
-            .border_l_1()
-            .border_color(rgb(p.border))
             .p(px(18.0))
             .gap(px(14.0))
             .child(
@@ -1218,8 +1776,10 @@ impl SootyApp {
                             .child("×"),
                     ),
             )
+            .child(self.render_asset_preview(asset, p, true))
             .child(
                 div()
+                    .w_full()
                     .text_base()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(p.fg))
@@ -1258,6 +1818,20 @@ impl SootyApp {
                             .child(if fr { "NOTE" } else { "RATING" }),
                     )
                     .child(rating_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.muted))
+                            .child(if fr { "DOSSIER" } else { "FOLDER" }),
+                    )
+                    .child(folder_btns),
             )
             .child(
                 div()
@@ -1324,7 +1898,7 @@ impl SootyApp {
                         ),
                 );
             }
-            panel = panel.child(
+            inner = inner.child(
                 div()
                     .flex()
                     .flex_col()
@@ -1340,41 +1914,52 @@ impl SootyApp {
             );
         }
 
-        panel
-            .child(
-                div()
-                    .id("toggle-trash")
-                    .mt_auto()
-                    .flex()
-                    .justify_center()
-                    .py(px(8.0))
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(if trashed { p.accent } else { p.warn }))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(hover_bg)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(target) = this.assets.iter_mut().find(|a| a.id == asset_id) {
-                            target.trashed = !target.trashed;
-                        }
-                        cx.notify();
-                    }))
-                    .child(if trashed {
-                        if fr {
-                            "Restaurer"
-                        } else {
-                            "Restore from Trash"
-                        }
-                    } else if fr {
-                        "Mettre à la corbeille"
+        inner = inner.child(
+            div()
+                .id("toggle-trash")
+                .mt_auto()
+                .flex()
+                .justify_center()
+                .py(px(8.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.card_bg))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(if trashed { p.accent } else { p.warn }))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(hover_bg)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(target) = this.assets.iter_mut().find(|a| a.id == asset_id) {
+                        target.trashed = !target.trashed;
+                    }
+                    cx.notify();
+                }))
+                .child(if trashed {
+                    if fr {
+                        "Restaurer"
                     } else {
-                        "Move to Trash"
-                    }),
-            )
+                        "Restore from Trash"
+                    }
+                } else if fr {
+                    "Mettre à la corbeille"
+                } else {
+                    "Move to Trash"
+                }),
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_hidden()
+            .bg(rgb(p.sidebar_bg))
+            .border_l_1()
+            .border_color(rgb(p.border))
+            .child(inner)
             .into_any_element()
     }
 
@@ -1958,6 +2543,7 @@ impl Render for SootyApp {
             .flex()
             .flex_row()
             .size_full()
+            .overflow_hidden()
             .bg(rgb(p.bg))
             .text_color(rgb(p.fg))
             .child(self.render_sidebar(&p, cx))
