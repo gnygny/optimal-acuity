@@ -45,6 +45,28 @@ pub enum ViewLayout {
     Table,
 }
 
+impl ViewLayout {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Masonry => "masonry",
+            Self::Grid => "grid",
+            Self::Contact => "contact",
+            Self::Timeline => "timeline",
+            Self::Table => "table",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "masonry" => Self::Masonry,
+            "contact" => Self::Contact,
+            "timeline" => Self::Timeline,
+            "table" => Self::Table,
+            _ => Self::Grid,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TileSize {
     Compact,
@@ -53,6 +75,22 @@ pub enum TileSize {
 }
 
 impl TileSize {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Normal => "normal",
+            Self::Large => "large",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "compact" => Self::Compact,
+            "large" => Self::Large,
+            _ => Self::Normal,
+        }
+    }
+
     pub fn card_width(self) -> f32 {
         match self {
             Self::Compact => 196.0,
@@ -78,6 +116,26 @@ pub enum CardAspect {
     SixteenTen,
 }
 
+impl CardAspect {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::FourThree => "4:3",
+            Self::Square => "1:1",
+            Self::SixteenTen => "16:10",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "4:3" => Self::FourThree,
+            "1:1" => Self::Square,
+            "16:10" => Self::SixteenTen,
+            _ => Self::Auto,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SortMode {
     Recent,
@@ -85,6 +143,28 @@ pub enum SortMode {
     Size,
     Name,
     Color,
+}
+
+impl SortMode {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::Rating => "rating",
+            Self::Size => "size",
+            Self::Name => "name",
+            Self::Color => "color",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "rating" => Self::Rating,
+            "size" => Self::Size,
+            "name" => Self::Name,
+            "color" => Self::Color,
+            _ => Self::Recent,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,11 +176,51 @@ pub enum SettingsTab {
     Build,
 }
 
+impl SettingsTab {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::AiMcp => "ai_mcp",
+            Self::Plugins => "plugins",
+            Self::Vault => "vault",
+            Self::Build => "build",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "ai_mcp" => Self::AiMcp,
+            "plugins" => Self::Plugins,
+            "vault" => Self::Vault,
+            "build" => Self::Build,
+            _ => Self::General,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpectrumMode {
     Hybrid,
     Fft,
     Waveform,
+}
+
+impl SpectrumMode {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Hybrid => "hybrid",
+            Self::Fft => "fft",
+            Self::Waveform => "waveform",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "fft" => Self::Fft,
+            "waveform" => Self::Waveform,
+            _ => Self::Hybrid,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,11 +230,47 @@ pub enum Model3dMode {
     Normals,
 }
 
+impl Model3dMode {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Material => "material",
+            Self::Clay => "clay",
+            Self::Normals => "normals",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "clay" => Self::Clay,
+            "normals" => Self::Normals,
+            _ => Self::Material,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EbookTheme {
     Paper,
     Sepia,
     Obsidian,
+}
+
+impl EbookTheme {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Paper => "paper",
+            Self::Sepia => "sepia",
+            Self::Obsidian => "obsidian",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "sepia" => Self::Sepia,
+            "obsidian" => Self::Obsidian,
+            _ => Self::Paper,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

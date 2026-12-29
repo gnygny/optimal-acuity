@@ -1401,10 +1401,15 @@ export default function App() {
             setSimilarSource(null);
             setMobileMenuOpen(false);
           }}
-          className="text-base font-bold tracking-tight text-zinc-900 whitespace-nowrap dark:text-zinc-100"
+          className="inline-flex items-center gap-2.5 text-base font-bold tracking-tight text-zinc-900 whitespace-nowrap dark:text-zinc-100"
           style={{ fontFamily: 'var(--font-display)' }}
         >
-          {t.appName}
+          <img
+            src="/icon.png"
+            alt=""
+            className="h-7 w-7 shrink-0 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/10"
+          />
+          <span>{t.appName}</span>
         </button>
         <button
           type="button"

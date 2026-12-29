@@ -5,6 +5,7 @@ mod crypto;
 mod eagle;
 mod mesh3d;
 mod models;
+mod settings;
 mod themes;
 mod vault_db;
 
@@ -16,8 +17,9 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Application, AssetSource, AsyncApp, Bounds, Context, FocusHandle, Focusable,
     FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    PathBuilder, Result as GpuiResult, SharedString, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, canvas, div, img, point, prelude::*, px, rgb, rgba, size, svg,
+    PathBuilder, Result as GpuiResult, Rgba, SharedString, Task, TitlebarOptions, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, canvas, div, img, point,
+    prelude::*, px, rgb, rgba, size, svg,
 };
 
 use audio_synth::NativeAudioPlayer;
@@ -32,8 +34,10 @@ use models::{
     format_time, format_total_duration, matches_color, matches_query, seed_assets, seed_folders,
     seed_plugins, seed_smart_folders,
 };
+use settings::{PersistedSettings, load_settings, save_settings};
 use themes::{
-    COLOR_FILTER_PRESETS, COLOR_THEMES, PlasmaStyle, ThemeFamily, TransparencyPreset, with_alpha,
+    COLOR_FILTER_PRESETS, COLOR_THEMES, PlasmaStyle, ThemeFamily, TransparencyPreset, get_theme,
+    tint_hex, with_alpha,
 };
 
 struct EmbeddedAssets;
@@ -77,6 +81,7 @@ impl AssetSource for EmbeddedAssets {
             "icons/x.svg" => Some(include_bytes!("../assets/icons/x.svg")),
             "icons/layers.svg" => Some(include_bytes!("../assets/icons/layers.svg")),
             "icons/columns.svg" => Some(include_bytes!("../assets/icons/columns.svg")),
+            "icons/app_icon.png" => Some(include_bytes!("../assets/icons/app_icon.png")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -117,6 +122,7 @@ impl AssetSource for EmbeddedAssets {
                 "icons/x.svg",
                 "icons/layers.svg",
                 "icons/columns.svg",
+                "icons/app_icon.png",
             ],
             _ => &[],
         };
@@ -207,6 +213,9 @@ struct SootyApp {
     plasma_enabled: bool,
     plasma_style: PlasmaStyle,
     plasma_intensity: u8,
+    plasma_speed: u8,
+    plasma_paused: bool,
+    plasma_phase: f32,
     transparency_preset: TransparencyPreset,
     show_theme_drawer: bool,
     is_fr: bool,
@@ -275,9 +284,17 @@ impl Focusable for SootyApp {
     }
 }
 
+impl Drop for SootyApp {
+    fn drop(&mut self) {
+        let _ = save_settings(&self.build_settings_snapshot());
+    }
+}
+
 impl SootyApp {
     fn new(cx: &mut Context<Self>) -> Self {
-        Self {
+        let saved = load_settings();
+        let theme_id = get_theme(&saved.theme_id).id;
+        let mut app = Self {
             focus_handle: cx.focus_handle(),
             search_query: String::new(),
             search_focused: false,
@@ -286,48 +303,51 @@ impl SootyApp {
             nav: NavSection::Library,
             scope: ScopeFilter::All,
             format_filter: FormatFilter::All,
-            layout: ViewLayout::Grid,
-            tile_size: TileSize::Normal,
-            card_aspect: CardAspect::Auto,
-            show_captions: true,
-            show_meta: true,
-            show_tags: false,
-            show_palette_bar: true,
+            layout: ViewLayout::from_id(&saved.layout),
+            tile_size: TileSize::from_id(&saved.tile_size),
+            card_aspect: CardAspect::from_id(&saved.card_aspect),
+            show_captions: saved.show_captions,
+            show_meta: saved.show_meta,
+            show_tags: saved.show_tags,
+            show_palette_bar: saved.show_palette_bar,
             show_display_popover: false,
             show_color_bar: false,
             color_filter_hex: None,
             min_coverage: 0,
-            sort_mode: SortMode::Recent,
+            sort_mode: SortMode::from_id(&saved.sort_mode),
             select_mode: false,
             selected_ids: HashSet::new(),
             undo_snapshot: None,
             similar_source_id: None,
-            settings_tab: SettingsTab::General,
-            dark_mode: false,
-            theme_id: "pine",
-            theme_family: ThemeFamily::All,
-            plasma_enabled: true,
-            plasma_style: PlasmaStyle::Aurora,
-            plasma_intensity: 58,
-            transparency_preset: TransparencyPreset::Solid,
+            settings_tab: SettingsTab::from_id(&saved.settings_tab),
+            dark_mode: saved.dark_mode,
+            theme_id,
+            theme_family: ThemeFamily::from_id(&saved.theme_family),
+            plasma_enabled: saved.plasma_enabled,
+            plasma_style: PlasmaStyle::from_id(&saved.plasma_style),
+            plasma_intensity: saved.plasma_intensity.clamp(10, 100),
+            plasma_speed: saved.plasma_speed.clamp(15, 100),
+            plasma_paused: saved.plasma_paused,
+            plasma_phase: 0.0,
+            transparency_preset: TransparencyPreset::from_id(&saved.transparency_preset),
             show_theme_drawer: false,
-            is_fr: true,
+            is_fr: saved.is_fr,
             phrase_idx: 0,
             audio_player: NativeAudioPlayer::default(),
             audio_playing: false,
             audio_time_sec: 0.0,
-            audio_loop: true,
-            audio_speed: 1.0,
-            audio_muted: false,
-            audio_volume: 0.55,
-            spectrum_mode: SpectrumMode::Hybrid,
+            audio_loop: saved.audio_loop,
+            audio_speed: saved.audio_speed.clamp(0.5, 2.0),
+            audio_muted: saved.audio_muted,
+            audio_volume: saved.audio_volume.clamp(0.0, 1.0),
+            spectrum_mode: SpectrumMode::from_id(&saved.spectrum_mode),
             video_playing: false,
             video_time_sec: 0.0,
-            video_loop: true,
-            video_speed: 1.0,
-            video_muted: false,
-            model3d_mode: Model3dMode::Material,
-            model3d_spin: true,
+            video_loop: saved.video_loop,
+            video_speed: saved.video_speed.clamp(0.5, 2.0),
+            video_muted: saved.video_muted,
+            model3d_mode: Model3dMode::from_id(&saved.model3d_mode),
+            model3d_spin: saved.model3d_spin,
             model3d_yaw: 0.55,
             model3d_pitch: 0.32,
             model3d_dragging: false,
@@ -336,17 +356,17 @@ impl SootyApp {
             media_task: None,
             viewport_w: 1280.0,
             viewport_h: 800.0,
-            sidebar_open: true,
+            sidebar_open: saved.sidebar_open,
             hovered_palette_hex: None,
             hovered_color_preset_idx: None,
             hovered_stat_hex: None,
             eagle_status: None,
             eagle_error: None,
-            font_weight_val: 600,
-            ebook_size: 13.0,
-            ebook_serif: true,
-            ebook_theme: EbookTheme::Paper,
-            pdf_highlight: true,
+            font_weight_val: saved.font_weight_val.clamp(400, 800),
+            ebook_size: saved.ebook_size.clamp(11.0, 20.0),
+            ebook_serif: saved.ebook_serif,
+            ebook_theme: EbookTheme::from_id(&saved.ebook_theme),
+            pdf_highlight: saved.pdf_highlight,
             active_palette_hex: None,
             confirm_delete_id: None,
             next_stack_id: 1,
@@ -359,11 +379,300 @@ impl SootyApp {
             plugins: seed_plugins(),
             selected_asset_id: None,
             toast: None,
-            local_ai_enabled: true,
+            local_ai_enabled: saved.local_ai_enabled,
             vault_status: None,
             vault_error: None,
             import_seq: 1,
+        };
+        if app.plasma_enabled && !app.plasma_paused {
+            app.ensure_media_loop(cx);
         }
+        app
+    }
+
+    fn build_settings_snapshot(&self) -> PersistedSettings {
+        PersistedSettings {
+            dark_mode: self.dark_mode,
+            is_fr: self.is_fr,
+            theme_id: self.theme_id.to_string(),
+            theme_family: self.theme_family.as_id().to_string(),
+            plasma_enabled: self.plasma_enabled,
+            plasma_style: self.plasma_style.as_id().to_string(),
+            plasma_intensity: self.plasma_intensity,
+            plasma_speed: self.plasma_speed,
+            plasma_paused: self.plasma_paused,
+            transparency_preset: self.transparency_preset.as_id().to_string(),
+            layout: self.layout.as_id().to_string(),
+            tile_size: self.tile_size.as_id().to_string(),
+            card_aspect: self.card_aspect.as_id().to_string(),
+            sort_mode: self.sort_mode.as_id().to_string(),
+            show_captions: self.show_captions,
+            show_meta: self.show_meta,
+            show_tags: self.show_tags,
+            show_palette_bar: self.show_palette_bar,
+            sidebar_open: self.sidebar_open,
+            local_ai_enabled: self.local_ai_enabled,
+            settings_tab: self.settings_tab.as_id().to_string(),
+            audio_loop: self.audio_loop,
+            audio_speed: self.audio_speed,
+            audio_muted: self.audio_muted,
+            audio_volume: self.audio_volume,
+            spectrum_mode: self.spectrum_mode.as_id().to_string(),
+            video_loop: self.video_loop,
+            video_speed: self.video_speed,
+            video_muted: self.video_muted,
+            model3d_mode: self.model3d_mode.as_id().to_string(),
+            model3d_spin: self.model3d_spin,
+            font_weight_val: self.font_weight_val,
+            ebook_size: self.ebook_size,
+            ebook_serif: self.ebook_serif,
+            ebook_theme: self.ebook_theme.as_id().to_string(),
+            pdf_highlight: self.pdf_highlight,
+        }
+    }
+
+    fn persist_settings(&self) {
+        if let Err(err) = save_settings(&self.build_settings_snapshot()) {
+            tracing::warn!("Failed to persist settings: {err}");
+        }
+    }
+
+    fn root_bg(&self, p: &Palette) -> Rgba {
+        rgba(with_alpha(
+            p.bg,
+            self.transparency_preset.root_alpha(self.plasma_enabled),
+        ))
+    }
+
+    fn sidebar_bg(&self, p: &Palette) -> Rgba {
+        rgba(with_alpha(
+            p.sidebar_bg,
+            self.transparency_preset.sidebar_alpha(self.plasma_enabled),
+        ))
+    }
+
+    fn card_bg(&self, p: &Palette) -> Rgba {
+        rgba(with_alpha(
+            p.card_bg,
+            self.transparency_preset.card_alpha(self.plasma_enabled),
+        ))
+    }
+
+    fn reset_appearance(&mut self, cx: &mut Context<Self>) {
+        let def = PersistedSettings::default();
+        self.theme_id = get_theme(&def.theme_id).id;
+        self.theme_family = ThemeFamily::from_id(&def.theme_family);
+        self.plasma_enabled = def.plasma_enabled;
+        self.plasma_style = PlasmaStyle::from_id(&def.plasma_style);
+        self.plasma_intensity = def.plasma_intensity;
+        self.plasma_speed = def.plasma_speed;
+        self.plasma_paused = def.plasma_paused;
+        self.transparency_preset = TransparencyPreset::from_id(&def.transparency_preset);
+        self.persist_settings();
+        if self.plasma_enabled && !self.plasma_paused {
+            self.ensure_media_loop(cx);
+        }
+        cx.notify();
+    }
+
+    fn render_plasma_backdrop(&self, p: &Palette) -> AnyElement {
+        if !self.plasma_enabled {
+            return div().into_any_element();
+        }
+        let th = get_theme(self.theme_id);
+        let dark = self.dark_mode;
+        let style = self.plasma_style;
+        let phase = self.plasma_phase;
+        let intensity = (self.plasma_intensity as f32 / 100.0).clamp(0.0, 1.0);
+        let primary = if dark {
+            th.plasma_dark
+        } else {
+            th.plasma_light
+        };
+        let secondary = tint_hex(primary, p.accent, if dark { 0.45 } else { 0.38 });
+        let tertiary = tint_hex(
+            if dark { 0x1A2438 } else { 0xF5EFE6 },
+            p.accent,
+            if dark { 0.32 } else { 0.24 },
+        );
+        let highlight = tint_hex(
+            p.accent,
+            if dark { 0xFFFFFF } else { 0xFFFDF8 },
+            if dark { 0.18 } else { 0.42 },
+        );
+        let base_hex = if dark {
+            tint_hex(0x0B0E12, primary, 0.30 * intensity)
+        } else {
+            tint_hex(0xF6F3EC, primary, 0.34 * intensity)
+        };
+        let base_alpha = match self.transparency_preset {
+            TransparencyPreset::Solid => 0xEC,
+            TransparencyPreset::Frosted => 0xC8,
+            TransparencyPreset::Crystal => 0x9C,
+            TransparencyPreset::Clear => 0x6E,
+        };
+        let glow_scale = intensity
+            * match self.transparency_preset {
+                TransparencyPreset::Solid => 0.72,
+                TransparencyPreset::Frosted => 0.90,
+                TransparencyPreset::Crystal => 1.0,
+                TransparencyPreset::Clear => 1.0,
+            };
+
+        let bg_canvas = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                fn fill_ellipse(
+                    window: &mut Window,
+                    cx_pt: f32,
+                    cy_pt: f32,
+                    rx: f32,
+                    ry: f32,
+                    col: u32,
+                    alpha: u32,
+                ) {
+                    let steps = 28usize;
+                    let mut pb = PathBuilder::fill();
+                    for i in 0..steps {
+                        let ang = (i as f32 / steps as f32) * std::f32::consts::TAU;
+                        let x = cx_pt + ang.cos() * rx;
+                        let y = cy_pt + ang.sin() * ry;
+                        if i == 0 {
+                            pb.move_to(point(px(x), px(y)));
+                        } else {
+                            pb.line_to(point(px(x), px(y)));
+                        }
+                    }
+                    pb.close();
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, rgba(with_alpha(col, alpha.min(0xFF))));
+                    }
+                }
+
+                let ox = f32::from(bounds.origin.x);
+                let oy = f32::from(bounds.origin.y);
+                let w = f32::from(bounds.size.width).max(64.0);
+                let h = f32::from(bounds.size.height).max(64.0);
+
+                let mut base = PathBuilder::fill();
+                base.move_to(point(px(ox), px(oy)));
+                base.line_to(point(px(ox + w), px(oy)));
+                base.line_to(point(px(ox + w), px(oy + h)));
+                base.line_to(point(px(ox), px(oy + h)));
+                base.close();
+                if let Ok(path) = base.build() {
+                    window.paint_path(path, rgba(with_alpha(base_hex, base_alpha)));
+                }
+
+                let paint_orb = |win: &mut Window,
+                                 cx_f: f32,
+                                 cy_f: f32,
+                                 rx_f: f32,
+                                 ry_f: f32,
+                                 col: u32,
+                                 peak: f32| {
+                    let cx_p = ox + w * cx_f;
+                    let cy_p = oy + h * cy_f;
+                    let rx_p = w * rx_f;
+                    let ry_p = h * ry_f;
+                    for (scale, mult) in [
+                        (1.0_f32, 0.20_f32),
+                        (0.76, 0.28),
+                        (0.54, 0.36),
+                        (0.34, 0.42),
+                    ] {
+                        let a = (peak * mult * glow_scale * 255.0).round() as u32;
+                        if a > 2 {
+                            fill_ellipse(win, cx_p, cy_p, rx_p * scale, ry_p * scale, col, a);
+                        }
+                    }
+                };
+
+                match style {
+                    PlasmaStyle::Aurora => {
+                        let d1 = phase.sin() * 0.08;
+                        let d2 = (phase * 0.72 + 1.4).cos() * 0.07;
+                        let d3 = (phase * 0.54 + 2.6).sin() * 0.09;
+                        paint_orb(window, 0.18 + d1, 0.22 + d2, 0.46, 0.42, primary, 0.56);
+                        paint_orb(window, 0.80 - d2, 0.30 + d3, 0.44, 0.38, secondary, 0.48);
+                        paint_orb(window, 0.52 + d3, 0.86 - d1, 0.56, 0.40, highlight, 0.42);
+                        paint_orb(window, 0.24 - d3, 0.78 + d2, 0.40, 0.34, tertiary, 0.38);
+                    }
+                    PlasmaStyle::Drift => {
+                        let a = phase * 0.65;
+                        paint_orb(
+                            window,
+                            0.25 + a.cos() * 0.16,
+                            0.35 + a.sin() * 0.14,
+                            0.38,
+                            0.46,
+                            primary,
+                            0.52,
+                        );
+                        paint_orb(
+                            window,
+                            0.74 + (a + 2.1).cos() * 0.16,
+                            0.62 + (a + 2.1).sin() * 0.14,
+                            0.42,
+                            0.42,
+                            secondary,
+                            0.46,
+                        );
+                        paint_orb(
+                            window,
+                            0.50 + (a + 4.2).cos() * 0.14,
+                            0.22 + (a + 4.2).sin() * 0.12,
+                            0.34,
+                            0.30,
+                            highlight,
+                            0.40,
+                        );
+                    }
+                    PlasmaStyle::Prism => {
+                        let rot = phase * 0.45;
+                        let cx_m = ox + w * 0.52;
+                        let cy_m = oy + h * 0.48;
+                        let radius = w.max(h) * 0.88;
+                        let rays = [
+                            (0.0_f32, primary, 0.22_f32),
+                            (1.25, secondary, 0.20),
+                            (2.55, highlight, 0.18),
+                            (3.85, tertiary, 0.18),
+                            (5.05, primary, 0.16),
+                        ];
+                        for (offset, col, peak) in rays {
+                            let a0 = rot + offset;
+                            let a1 = a0 + 0.92;
+                            let mut wedge = PathBuilder::fill();
+                            wedge.move_to(point(px(cx_m), px(cy_m)));
+                            for s in 0..=8 {
+                                let ang = a0 + (a1 - a0) * (s as f32 / 8.0);
+                                wedge.line_to(point(
+                                    px(cx_m + ang.cos() * radius),
+                                    px(cy_m + ang.sin() * radius),
+                                ));
+                            }
+                            wedge.close();
+                            let alpha = (peak * glow_scale * 255.0).round() as u32;
+                            if alpha > 2
+                                && let Ok(path) = wedge.build()
+                            {
+                                window.paint_path(path, rgba(with_alpha(col, alpha.min(0xFF))));
+                            }
+                        }
+                        paint_orb(window, 0.52, 0.48, 0.30, 0.30, highlight, 0.34);
+                    }
+                }
+            },
+        )
+        .size_full();
+
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .child(bg_canvas)
+            .into_any_element()
     }
 
     fn sidebar_visible(&self) -> bool {
@@ -495,6 +804,11 @@ impl SootyApp {
         if self.model3d_spin && !self.model3d_dragging {
             active = true;
             self.model3d_yaw += 0.022;
+        }
+        if self.plasma_enabled && !self.plasma_paused && self.plasma_intensity > 0 {
+            active = true;
+            let rate = 0.008 + (self.plasma_speed as f32 / 100.0) * 0.032;
+            self.plasma_phase = (self.plasma_phase + rate) % (std::f32::consts::TAU * 16.0);
         }
         if !active {
             self.media_task = None;
@@ -849,7 +1163,11 @@ impl SootyApp {
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded_md()
-                    .bg(rgb(if active { p.selected_bg } else { p.sidebar_bg }))
+                    .bg(if active {
+                        rgba(with_alpha(p.selected_bg, 0xCC))
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .text_sm()
                     .text_color(rgb(if active { p.accent } else { p.fg }))
                     .cursor_pointer()
@@ -891,7 +1209,11 @@ impl SootyApp {
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded_md()
-                    .bg(rgb(if active { p.selected_bg } else { p.sidebar_bg }))
+                    .bg(if active {
+                        rgba(with_alpha(p.selected_bg, 0xCC))
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .text_sm()
                     .text_color(rgb(if active { p.accent } else { p.fg }))
                     .cursor_pointer()
@@ -948,7 +1270,11 @@ impl SootyApp {
                     .px(px(10.0))
                     .py(px(5.0))
                     .rounded_md()
-                    .bg(rgb(if active { p.selected_bg } else { p.sidebar_bg }))
+                    .bg(if active {
+                        rgba(with_alpha(p.selected_bg, 0xCC))
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .text_xs()
                     .text_color(rgb(if active { p.accent } else { p.fg }))
                     .cursor_pointer()
@@ -978,7 +1304,11 @@ impl SootyApp {
                 .px(px(10.0))
                 .py(px(7.0))
                 .rounded_md()
-                .bg(rgb(if active { p.active_bg } else { p.sidebar_bg }))
+                .bg(if active {
+                    rgba(with_alpha(p.active_bg, 0xCC))
+                } else {
+                    rgba(0x00000000)
+                })
                 .text_sm()
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
@@ -1001,7 +1331,7 @@ impl SootyApp {
             .w(px(self.sidebar_width()))
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(p.sidebar_bg))
+            .bg(self.sidebar_bg(p))
             .border_r_1()
             .border_color(rgb(p.border))
             .p(px(14.0))
@@ -1009,20 +1339,35 @@ impl SootyApp {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.0))
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        img("icons/app_icon.png")
+                            .w(px(30.0))
+                            .h(px(30.0))
+                            .rounded_lg()
+                            .object_fit(ObjectFit::Cover)
+                            .flex_shrink_0(),
+                    )
                     .child(
                         div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(p.fg))
-                            .child("optimal acuity"),
-                    )
-                    .child(div().text_xs().text_color(rgb(p.accent)).child(if fr {
-                        "Natif Rust · GPUI"
-                    } else {
-                        "Native Rust · GPUI"
-                    })),
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child("optimal acuity"),
+                            )
+                            .child(div().text_xs().text_color(rgb(p.accent)).child(if fr {
+                                "Natif Rust · GPUI"
+                            } else {
+                                "Native Rust · GPUI"
+                            })),
+                    ),
             )
             .child(bottom_nav(
                 "nav-library",
@@ -1181,12 +1526,13 @@ impl SootyApp {
                                     .rounded_md()
                                     .border_1()
                                     .border_color(rgb(p.border))
-                                    .bg(rgb(p.card_bg))
+                                    .bg(self.card_bg(p))
                                     .text_xs()
                                     .text_color(rgb(p.fg))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dark_mode = !this.dark_mode;
+                                        this.persist_settings();
                                         cx.notify();
                                     }))
                                     .child(match (self.dark_mode, fr) {
@@ -1204,12 +1550,13 @@ impl SootyApp {
                                     .rounded_md()
                                     .border_1()
                                     .border_color(rgb(p.border))
-                                    .bg(rgb(p.card_bg))
+                                    .bg(self.card_bg(p))
                                     .text_xs()
                                     .text_color(rgb(p.fg))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.is_fr = !this.is_fr;
+                                        this.persist_settings();
                                         cx.notify();
                                     }))
                                     .child(if fr { "FR" } else { "EN" }),
@@ -1270,13 +1617,14 @@ impl SootyApp {
             .w_full()
             .px(px(top_px))
             .py(px(10.0))
-            .bg(rgb(p.sidebar_bg))
+            .bg(self.sidebar_bg(p))
             .border_b_1()
             .border_color(rgb(p.border))
             .child(
                 icon_btn("top-sidebar-btn", "icons/columns.svg", self.sidebar_open).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.sidebar_open = !this.sidebar_open;
+                        this.persist_settings();
                         cx.notify();
                     }),
                 ),
@@ -1298,7 +1646,7 @@ impl SootyApp {
                     } else {
                         p.border
                     }))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.search_focused = true;
@@ -1461,7 +1809,7 @@ impl SootyApp {
                             .rounded_lg()
                             .border_1()
                             .border_color(rgb(p.border))
-                            .bg(rgb(p.card_bg))
+                            .bg(self.card_bg(p))
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(p.fg))
@@ -1597,7 +1945,7 @@ impl SootyApp {
             .rounded_lg()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .flex()
@@ -2301,7 +2649,7 @@ impl SootyApp {
                     .w_full()
                     .h(px(height))
                     .p(px(11.0))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .flex()
@@ -2743,7 +3091,7 @@ impl SootyApp {
             .rounded_lg()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .flex()
@@ -2801,6 +3149,7 @@ impl SootyApp {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tile_size = val;
+                        this.persist_settings();
                         cx.notify();
                     }))
                     .child(*lbl),
@@ -2831,6 +3180,7 @@ impl SootyApp {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.card_aspect = val;
+                        this.persist_settings();
                         cx.notify();
                     }))
                     .child(*lbl),
@@ -2866,7 +3216,7 @@ impl SootyApp {
             .rounded_lg()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .flex()
@@ -2906,6 +3256,7 @@ impl SootyApp {
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_captions = !this.show_captions;
+                            this.persist_settings();
                             cx.notify();
                         })),
                     )
@@ -2918,12 +3269,14 @@ impl SootyApp {
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_meta = !this.show_meta;
+                            this.persist_settings();
                             cx.notify();
                         })),
                     )
                     .child(toggle_chip("opt-tags", "Tags", self.show_tags, p).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.show_tags = !this.show_tags;
+                            this.persist_settings();
                             cx.notify();
                         }),
                     ))
@@ -2936,6 +3289,7 @@ impl SootyApp {
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_palette_bar = !this.show_palette_bar;
+                            this.persist_settings();
                             cx.notify();
                         })),
                     )
@@ -2964,6 +3318,7 @@ impl SootyApp {
                                     this.show_meta = false;
                                     this.show_tags = false;
                                 }
+                                this.persist_settings();
                                 cx.notify();
                             }))
                             .child(
@@ -3091,7 +3446,7 @@ impl SootyApp {
             } else {
                 p.border
             }))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .overflow_hidden()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -3221,7 +3576,7 @@ impl SootyApp {
             .rounded_lg()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .overflow_hidden()
             .child(
                 div()
@@ -3419,7 +3774,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg));
+            .bg(self.card_bg(p));
 
         if count > 0 {
             bar = bar
@@ -3548,6 +3903,386 @@ impl SootyApp {
         bar.into_any_element()
     }
 
+    fn render_plasma_appearance_controls(
+        &self,
+        prefix: &'static str,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let fr = self.is_fr;
+        let th = get_theme(self.theme_id);
+        let swatch_bg = if self.dark_mode {
+            th.plasma_dark
+        } else {
+            th.plasma_light
+        };
+        let swatch_sec = tint_hex(swatch_bg, p.accent, 0.45);
+        let swatch_acc = p.accent;
+
+        let mut style_row = div().flex().flex_wrap().gap(px(4.0));
+        for (i, st) in PlasmaStyle::ALL.iter().enumerate() {
+            let active = self.plasma_style == *st;
+            let val = *st;
+            let cid = format!("{prefix}-pstyle-{i}");
+            style_row = style_row.child(
+                div()
+                    .id(SharedString::from(cid))
+                    .px(px(9.0))
+                    .py(px(4.0))
+                    .rounded_md()
+                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
+                    .text_size(px(10.5))
+                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.plasma_style = val;
+                        this.persist_settings();
+                        cx.notify();
+                    }))
+                    .child(st.label(fr)),
+            );
+        }
+
+        let mut intensity_row = div().flex().flex_wrap().gap(px(4.0));
+        for (i, pct) in [20u8, 40, 60, 80, 100].iter().enumerate() {
+            let active = self.plasma_intensity.abs_diff(*pct) <= 9;
+            let val = *pct;
+            let cid = format!("{prefix}-pint-{i}");
+            intensity_row = intensity_row.child(
+                div()
+                    .id(SharedString::from(cid))
+                    .px(px(7.0))
+                    .py(px(3.0))
+                    .rounded_md()
+                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
+                    .text_size(px(10.0))
+                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.plasma_intensity = val;
+                        this.persist_settings();
+                        cx.notify();
+                    }))
+                    .child(format!("{val}%")),
+            );
+        }
+
+        let mut speed_row = div().flex().flex_wrap().gap(px(4.0));
+        for (i, (spd, lbl)) in [
+            (25u8, "0.5×"),
+            (50u8, "1×"),
+            (75u8, "1.5×"),
+            (100u8, "2×"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let active = self.plasma_speed.abs_diff(*spd) <= 12;
+            let val = *spd;
+            let cid = format!("{prefix}-pspd-{i}");
+            speed_row = speed_row.child(
+                div()
+                    .id(SharedString::from(cid))
+                    .px(px(7.0))
+                    .py(px(3.0))
+                    .rounded_md()
+                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
+                    .text_size(px(10.0))
+                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.plasma_speed = val;
+                        this.persist_settings();
+                        if this.plasma_enabled && !this.plasma_paused {
+                            this.ensure_media_loop(cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(*lbl),
+            );
+        }
+
+        let mut trans_row = div().flex().flex_wrap().gap(px(4.0));
+        for (i, tr) in TransparencyPreset::ALL.iter().enumerate() {
+            let active = self.transparency_preset == *tr;
+            let val = *tr;
+            let cid = format!("{prefix}-tpres-{i}");
+            trans_row = trans_row.child(
+                div()
+                    .id(SharedString::from(cid))
+                    .px(px(9.0))
+                    .py(px(4.0))
+                    .rounded_md()
+                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
+                    .text_size(px(10.5))
+                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.transparency_preset = val;
+                        this.persist_settings();
+                        cx.notify();
+                    }))
+                    .child(tr.label(fr)),
+            );
+        }
+
+        let id_dark = SharedString::from(format!("{prefix}-dark-toggle"));
+        let id_plasma = SharedString::from(format!("{prefix}-plasma-toggle"));
+        let id_pause = SharedString::from(format!("{prefix}-plasma-pause"));
+        let id_random = SharedString::from(format!("{prefix}-random-theme"));
+        let id_reset = SharedString::from(format!("{prefix}-reset-appearance"));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(48.0))
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(swatch_bg))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(-14.0))
+                            .right(px(-16.0))
+                            .w(px(110.0))
+                            .h(px(76.0))
+                            .rounded_full()
+                            .bg(rgba(with_alpha(swatch_sec, 0xCC))),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(8.0))
+                            .left(px(10.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w(px(12.0))
+                                    .h(px(12.0))
+                                    .rounded_full()
+                                    .bg(rgb(swatch_acc)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(if self.dark_mode {
+                                        0xF4F4F5
+                                    } else {
+                                        0x1C1B18
+                                    }))
+                                    .child(format!("{} · #{:06X}", th.name, swatch_acc)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .id(id_dark)
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt))
+                            .text_xs()
+                            .text_color(rgb(p.fg))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dark_mode = !this.dark_mode;
+                                this.persist_settings();
+                                cx.notify();
+                            }))
+                            .child(match (self.dark_mode, fr) {
+                                (true, true) => "Clair",
+                                (true, false) => "Light",
+                                (false, true) => "Sombre",
+                                (false, false) => "Dark",
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(id_plasma)
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if self.plasma_enabled {
+                                p.accent
+                            } else {
+                                p.border
+                            }))
+                            .bg(rgb(if self.plasma_enabled {
+                                p.selected_bg
+                            } else {
+                                p.surface_alt
+                            }))
+                            .text_xs()
+                            .text_color(rgb(if self.plasma_enabled {
+                                p.accent
+                            } else {
+                                p.muted
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.plasma_enabled = !this.plasma_enabled;
+                                this.persist_settings();
+                                if this.plasma_enabled && !this.plasma_paused {
+                                    this.ensure_media_loop(cx);
+                                }
+                                cx.notify();
+                            }))
+                            .child(if self.plasma_enabled {
+                                "✓ Plasma"
+                            } else {
+                                "○ Plasma"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(id_pause)
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt))
+                            .text_xs()
+                            .text_color(rgb(p.fg))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.plasma_paused = !this.plasma_paused;
+                                this.persist_settings();
+                                if this.plasma_enabled && !this.plasma_paused {
+                                    this.ensure_media_loop(cx);
+                                }
+                                cx.notify();
+                            }))
+                            .child(match (self.plasma_paused, fr) {
+                                (true, true) => "▶ Animer",
+                                (true, false) => "▶ Animate",
+                                (false, _) => "⏸ Pause",
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(id_random)
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt))
+                            .text_xs()
+                            .text_color(rgb(p.fg))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let cur = COLOR_THEMES
+                                    .iter()
+                                    .position(|t| t.id == this.theme_id)
+                                    .unwrap_or(0);
+                                let next = (cur + 7) % COLOR_THEMES.len();
+                                this.theme_id = COLOR_THEMES[next].id;
+                                this.persist_settings();
+                                cx.notify();
+                            }))
+                            .child(if fr { "Aléatoire" } else { "Random" }),
+                    )
+                    .child(
+                        div()
+                            .id(id_reset)
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt))
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reset_appearance(cx);
+                            }))
+                            .child(if fr { "Réinit." } else { "Reset" }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(if fr { "Style plasma" } else { "Plasma style" }),
+                    )
+                    .child(style_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(if fr {
+                                format!("Intensité · {}%", self.plasma_intensity)
+                            } else {
+                                format!("Intensity · {}%", self.plasma_intensity)
+                            }),
+                    )
+                    .child(intensity_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(if fr { "Vitesse" } else { "Speed" }),
+                    )
+                    .child(speed_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(if fr {
+                                "Transparence de la fenêtre"
+                            } else {
+                                "Window transparency"
+                            }),
+                    )
+                    .child(trans_row),
+            )
+            .into_any_element()
+    }
+
     fn render_theme_drawer(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let fr = self.is_fr;
         let mut fam_row = div().flex().flex_wrap().gap(px(4.0));
@@ -3566,64 +4301,10 @@ impl SootyApp {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.theme_family = val;
+                        this.persist_settings();
                         cx.notify();
                     }))
                     .child(fam.label(fr)),
-            );
-        }
-
-        let mut plasma_styles = div().flex().gap(px(4.0));
-        for (i, st) in [PlasmaStyle::Aurora, PlasmaStyle::Drift, PlasmaStyle::Prism]
-            .iter()
-            .enumerate()
-        {
-            let active = self.plasma_style == *st;
-            let val = *st;
-            plasma_styles = plasma_styles.child(
-                div()
-                    .id(("pstyle", i))
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded_md()
-                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
-                    .text_size(px(10.5))
-                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.plasma_style = val;
-                        cx.notify();
-                    }))
-                    .child(st.label(fr)),
-            );
-        }
-
-        let mut trans_row = div().flex().gap(px(4.0));
-        for (i, tr) in [
-            TransparencyPreset::Solid,
-            TransparencyPreset::Frosted,
-            TransparencyPreset::Crystal,
-            TransparencyPreset::Clear,
-        ]
-        .iter()
-        .enumerate()
-        {
-            let active = self.transparency_preset == *tr;
-            let val = *tr;
-            trans_row = trans_row.child(
-                div()
-                    .id(("tpres", i))
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded_md()
-                    .bg(rgb(if active { p.accent } else { p.surface_alt }))
-                    .text_size(px(10.5))
-                    .text_color(rgb(if active { p.accent_fg } else { p.muted }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.transparency_preset = val;
-                        cx.notify();
-                    }))
-                    .child(tr.label(fr)),
             );
         }
 
@@ -3654,11 +4335,12 @@ impl SootyApp {
                     .rounded_lg()
                     .border_1()
                     .border_color(rgb(if active { p.accent } else { p.border }))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .overflow_hidden()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.theme_id = tid;
+                        this.persist_settings();
                         cx.notify();
                     }))
                     .child(
@@ -3696,10 +4378,7 @@ impl SootyApp {
             .h_full()
             .flex_shrink_0()
             .overflow_y_scroll()
-            .bg(rgba(with_alpha(
-                p.card_bg,
-                self.transparency_preset.card_alpha(),
-            )))
+            .bg(self.card_bg(p))
             .border_l_1()
             .border_color(rgb(p.border))
             .p(px(16.0))
@@ -3742,71 +4421,10 @@ impl SootyApp {
             )
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
                     .pb(px(10.0))
                     .border_b_1()
                     .border_color(rgb(p.border))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .id("plasma-toggle")
-                                    .px(px(9.0))
-                                    .py(px(4.0))
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(if self.plasma_enabled {
-                                        p.accent
-                                    } else {
-                                        p.border
-                                    }))
-                                    .text_xs()
-                                    .text_color(rgb(if self.plasma_enabled {
-                                        p.accent
-                                    } else {
-                                        p.muted
-                                    }))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.plasma_enabled = !this.plasma_enabled;
-                                        cx.notify();
-                                    }))
-                                    .child(if self.plasma_enabled {
-                                        "✓ Plasma"
-                                    } else {
-                                        "○ Plasma"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("random-theme")
-                                    .px(px(9.0))
-                                    .py(px(4.0))
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(p.border))
-                                    .text_xs()
-                                    .text_color(rgb(p.fg))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let cur = COLOR_THEMES
-                                            .iter()
-                                            .position(|t| t.id == this.theme_id)
-                                            .unwrap_or(0);
-                                        let next = (cur + 7) % COLOR_THEMES.len();
-                                        this.theme_id = COLOR_THEMES[next].id;
-                                        cx.notify();
-                                    }))
-                                    .child(if fr { "Aléatoire" } else { "Random" }),
-                            ),
-                    )
-                    .child(plasma_styles)
-                    .child(trans_row),
+                    .child(self.render_plasma_appearance_controls("drawer", p, cx)),
             )
             .child(fam_row)
             .child(grid)
@@ -3831,7 +4449,7 @@ impl SootyApp {
             .h_full()
             .flex_shrink_0()
             .overflow_y_scroll()
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .border_l_1()
             .border_color(rgb(p.border))
             .p(px(16.0))
@@ -5253,7 +5871,7 @@ impl SootyApp {
                             .rounded_xl()
                             .border_1()
                             .border_color(rgb(p.border))
-                            .bg(rgb(p.card_bg))
+                            .bg(self.card_bg(p))
                             .child(
                                 div()
                                     .flex()
@@ -5324,7 +5942,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .flex()
@@ -5390,7 +6008,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .flex()
@@ -5508,7 +6126,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .flex()
@@ -5539,7 +6157,7 @@ impl SootyApp {
                 .rounded_xl()
                 .border_1()
                 .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
+                .bg(self.card_bg(p))
                 .child(
                     div()
                         .flex()
@@ -5676,7 +6294,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .flex()
@@ -5708,7 +6326,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .flex()
@@ -5953,7 +6571,7 @@ impl SootyApp {
             .rounded_md()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg));
+            .bg(self.card_bg(p));
         for (i, (lay, icon)) in [
             (ViewLayout::Masonry, "icons/masonry.svg"),
             (ViewLayout::Grid, "icons/grid.svg"),
@@ -5974,10 +6592,15 @@ impl SootyApp {
                     .justify_center()
                     .p(px(5.0))
                     .rounded_md()
-                    .bg(rgb(if active { p.accent } else { p.card_bg }))
+                    .bg(if active {
+                        rgba(with_alpha(p.accent, 0xFF))
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.layout = val;
+                        this.persist_settings();
                         cx.notify();
                     }))
                     .child(svg().path(*icon).size(px(13.0)).text_color(rgb(if active {
@@ -5999,7 +6622,7 @@ impl SootyApp {
                 .rounded_xl()
                 .border_1()
                 .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
+                .bg(self.card_bg(p))
                 .child(
                     div()
                         .text_base()
@@ -6338,7 +6961,7 @@ impl SootyApp {
                                     .rounded_md()
                                     .border_1()
                                     .border_color(rgb(p.border))
-                                    .bg(rgb(p.card_bg))
+                                    .bg(self.card_bg(p))
                                     .text_xs()
                                     .text_color(rgb(p.fg))
                                     .cursor_pointer()
@@ -6350,6 +6973,7 @@ impl SootyApp {
                                             SortMode::Name => SortMode::Color,
                                             SortMode::Color => SortMode::Recent,
                                         };
+                                        this.persist_settings();
                                         cx.notify();
                                     }))
                                     .child(sort_label),
@@ -6555,7 +7179,7 @@ impl SootyApp {
                 .rounded_xl()
                 .border_1()
                 .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
+                .bg(self.card_bg(p))
                 .child(
                     div()
                         .flex()
@@ -6654,7 +7278,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -6692,7 +7316,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -6744,7 +7368,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -6813,7 +7437,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -6896,7 +7520,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .flex()
@@ -7041,7 +7665,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -7116,7 +7740,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .flex()
@@ -7197,7 +7821,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -7223,7 +7847,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -7293,7 +7917,7 @@ impl SootyApp {
             .rounded_xl()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.card_bg))
+            .bg(self.card_bg(p))
             .child(
                 div()
                     .text_sm()
@@ -7455,7 +8079,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .text_base()
@@ -7516,6 +8140,7 @@ impl SootyApp {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_tab = val;
+                        this.persist_settings();
                         cx.notify();
                     }))
                     .child(if fr { *fr_l } else { *en_l }),
@@ -7523,52 +8148,208 @@ impl SootyApp {
         }
 
         let body: AnyElement = match self.settings_tab {
-            SettingsTab::General => div()
-                .flex()
-                .flex_col()
-                .p(px(18.0))
-                .gap(px(10.0))
-                .rounded_xl()
-                .border_1()
-                .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.fg))
-                        .child(if fr {
-                            "Apparence & langue"
-                        } else {
-                            "Appearance & language"
-                        }),
-                )
-                .child(
-                    div()
-                        .id("settings-open-themes")
-                        .w(px(210.0))
-                        .flex()
-                        .justify_center()
-                        .px(px(12.0))
-                        .py(px(7.0))
-                        .rounded_md()
-                        .bg(rgb(p.accent))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.accent_fg))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.nav = NavSection::Library;
-                            this.show_theme_drawer = true;
-                            cx.notify();
-                        }))
-                        .child(if fr {
-                            "Ouvrir les 40 thèmes"
-                        } else {
-                            "Open 40 themes"
-                        }),
-                )
-                .into_any_element(),
+            SettingsTab::General => {
+                let mut fam_row = div().flex().flex_wrap().gap(px(4.0));
+                for (i, fam) in ThemeFamily::ALL.iter().enumerate() {
+                    let active = self.theme_family == *fam;
+                    let val = *fam;
+                    fam_row = fam_row.child(
+                        div()
+                            .id(("sfam", i))
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded_md()
+                            .bg(rgb(if active { p.accent } else { p.surface_alt }))
+                            .text_size(px(10.5))
+                            .text_color(rgb(if active { p.accent_fg } else { p.muted }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.theme_family = val;
+                                this.persist_settings();
+                                cx.notify();
+                            }))
+                            .child(fam.label(fr)),
+                    );
+                }
+
+                let mut theme_grid = div().flex().flex_wrap().gap(px(8.0));
+                for (i, th) in COLOR_THEMES
+                    .iter()
+                    .filter(|t| {
+                        self.theme_family == ThemeFamily::All || t.family == self.theme_family
+                    })
+                    .enumerate()
+                {
+                    let active = self.theme_id == th.id;
+                    let acc = if self.dark_mode {
+                        th.dark_accent
+                    } else {
+                        th.light_accent
+                    };
+                    let bg = if self.dark_mode {
+                        th.plasma_dark
+                    } else {
+                        th.plasma_light
+                    };
+                    let tid = th.id;
+                    theme_grid = theme_grid.child(
+                        div()
+                            .id(("stheme-card", i))
+                            .flex()
+                            .flex_col()
+                            .w(px(124.0))
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(if active { p.accent } else { p.border }))
+                            .bg(self.card_bg(p))
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.theme_id = tid;
+                                this.persist_settings();
+                                cx.notify();
+                            }))
+                            .child(
+                                div().relative().w_full().h(px(26.0)).bg(rgb(bg)).child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(4.0))
+                                        .left(px(5.0))
+                                        .w(px(22.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(rgb(acc)),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(7.0))
+                                    .py(px(4.0))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(p.fg))
+                                    .child(th.name)
+                                    .child(if active { "✓" } else { "" }),
+                            ),
+                    );
+                }
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p(px(18.0))
+                            .gap(px(12.0))
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(self.card_bg(p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(p.fg))
+                                                    .child(if fr {
+                                                        "Thèmes, fond plasma & transparence"
+                                                    } else {
+                                                        "Themes, plasma backdrop & transparency"
+                                                    }),
+                                            )
+                                            .child(
+                                                div().text_xs().text_color(rgb(p.muted)).child(
+                                                    if fr {
+                                                        "Enregistré automatiquement à chaque changement."
+                                                    } else {
+                                                        "Saved automatically on every change."
+                                                    },
+                                                ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .id("settings-lang-toggle")
+                                                    .px(px(10.0))
+                                                    .py(px(5.0))
+                                                    .rounded_md()
+                                                    .border_1()
+                                                    .border_color(rgb(p.border))
+                                                    .bg(rgb(p.surface_alt))
+                                                    .text_xs()
+                                                    .text_color(rgb(p.fg))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.is_fr = !this.is_fr;
+                                                        this.persist_settings();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if fr {
+                                                        "Langue : FR"
+                                                    } else {
+                                                        "Language: EN"
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("settings-open-themes")
+                                                    .px(px(12.0))
+                                                    .py(px(5.0))
+                                                    .rounded_md()
+                                                    .bg(rgb(p.accent))
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(p.accent_fg))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.nav = NavSection::Library;
+                                                        this.show_theme_drawer = true;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(if fr {
+                                                        "Ouvrir le tiroir"
+                                                    } else {
+                                                        "Open drawer"
+                                                    }),
+                                            ),
+                                    ),
+                            )
+                            .child(self.render_plasma_appearance_controls("settings", p, cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.0))
+                                    .pt(px(8.0))
+                                    .border_t_1()
+                                    .border_color(rgb(p.border))
+                                    .child(fam_row)
+                                    .child(theme_grid),
+                            ),
+                    )
+                    .into_any_element()
+            }
             SettingsTab::AiMcp => div()
                 .flex()
                 .flex_col()
@@ -7577,7 +8358,7 @@ impl SootyApp {
                 .rounded_xl()
                 .border_1()
                 .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
+                .bg(self.card_bg(p))
                 .child(
                     div()
                         .text_sm()
@@ -7605,6 +8386,7 @@ impl SootyApp {
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.local_ai_enabled = !this.local_ai_enabled;
+                            this.persist_settings();
                             cx.notify();
                         }))
                         .child(if self.local_ai_enabled {
@@ -7632,7 +8414,7 @@ impl SootyApp {
                             .rounded_xl()
                             .border_1()
                             .border_color(rgb(p.border))
-                            .bg(rgb(p.card_bg))
+                            .bg(self.card_bg(p))
                             .child(
                                 div()
                                     .flex()
@@ -7692,7 +8474,7 @@ impl SootyApp {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(p.card_bg))
+                    .bg(self.card_bg(p))
                     .child(
                         div()
                             .text_sm()
@@ -7765,7 +8547,7 @@ impl SootyApp {
                 .rounded_xl()
                 .border_1()
                 .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
+                .bg(self.card_bg(p))
                 .child(
                     div()
                         .text_sm()
@@ -7833,8 +8615,9 @@ impl Render for SootyApp {
             .flex_row()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(p.bg))
-            .text_color(rgb(p.fg));
+            .bg(self.root_bg(&p))
+            .text_color(rgb(p.fg))
+            .child(self.render_plasma_backdrop(&p));
         if self.sidebar_visible() {
             root = root.child(self.render_sidebar(&p, cx));
         }
@@ -7851,6 +8634,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(720.0), px(480.0))),
+                window_background: WindowBackgroundAppearance::Blurred,
                 titlebar: Some(TitlebarOptions {
                     title: Some(SharedString::from("optimal acuity")),
                     ..Default::default()

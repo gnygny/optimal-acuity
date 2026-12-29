@@ -18,6 +18,28 @@ impl ThemeFamily {
         Self::Ember,
     ];
 
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Atelier => "atelier",
+            Self::Ocean => "ocean",
+            Self::Botanical => "botanical",
+            Self::Twilight => "twilight",
+            Self::Ember => "ember",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "atelier" => Self::Atelier,
+            "ocean" => Self::Ocean,
+            "botanical" => Self::Botanical,
+            "twilight" => Self::Twilight,
+            "ember" => Self::Ember,
+            _ => Self::All,
+        }
+    }
+
     pub fn label(self, fr: bool) -> &'static str {
         match (self, fr) {
             (Self::All, true) => "Toutes",
@@ -43,6 +65,24 @@ pub enum PlasmaStyle {
 }
 
 impl PlasmaStyle {
+    pub const ALL: &'static [PlasmaStyle] = &[Self::Aurora, Self::Drift, Self::Prism];
+
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Aurora => "aurora",
+            Self::Drift => "drift",
+            Self::Prism => "prism",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "drift" => Self::Drift,
+            "prism" => Self::Prism,
+            _ => Self::Aurora,
+        }
+    }
+
     pub fn label(self, fr: bool) -> &'static str {
         match (self, fr) {
             (Self::Aurora, true) => "Aurore",
@@ -64,6 +104,27 @@ pub enum TransparencyPreset {
 }
 
 impl TransparencyPreset {
+    pub const ALL: &'static [TransparencyPreset] =
+        &[Self::Solid, Self::Frosted, Self::Crystal, Self::Clear];
+
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Frosted => "frosted",
+            Self::Crystal => "crystal",
+            Self::Clear => "clear",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "solid" => Self::Solid,
+            "crystal" => Self::Crystal,
+            "clear" => Self::Clear,
+            _ => Self::Frosted,
+        }
+    }
+
     pub fn label(self, fr: bool) -> &'static str {
         match (self, fr) {
             (Self::Solid, true) => "Solide",
@@ -77,12 +138,54 @@ impl TransparencyPreset {
         }
     }
 
-    pub fn card_alpha(self) -> u32 {
+    pub fn root_alpha(self, plasma_enabled: bool) -> u32 {
+        if !plasma_enabled {
+            return match self {
+                Self::Solid => 0xFF,
+                Self::Frosted => 0xE6,
+                Self::Crystal => 0xC4,
+                Self::Clear => 0x99,
+            };
+        }
         match self {
-            Self::Solid => 0xFF,
-            Self::Frosted => 0xD4,
-            Self::Crystal => 0x99,
-            Self::Clear => 0x66,
+            Self::Solid => 0xE8,
+            Self::Frosted => 0xBA,
+            Self::Crystal => 0x8C,
+            Self::Clear => 0x5E,
+        }
+    }
+
+    pub fn sidebar_alpha(self, plasma_enabled: bool) -> u32 {
+        if !plasma_enabled {
+            return match self {
+                Self::Solid => 0xFF,
+                Self::Frosted => 0xDE,
+                Self::Crystal => 0xB8,
+                Self::Clear => 0x8A,
+            };
+        }
+        match self {
+            Self::Solid => 0xDF,
+            Self::Frosted => 0xAD,
+            Self::Crystal => 0x7A,
+            Self::Clear => 0x4E,
+        }
+    }
+
+    pub fn card_alpha(self, plasma_enabled: bool) -> u32 {
+        if !plasma_enabled {
+            return match self {
+                Self::Solid => 0xFF,
+                Self::Frosted => 0xEC,
+                Self::Crystal => 0xC8,
+                Self::Clear => 0x9E,
+            };
+        }
+        match self {
+            Self::Solid => 0xEA,
+            Self::Frosted => 0xBD,
+            Self::Crystal => 0x8E,
+            Self::Clear => 0x61,
         }
     }
 }

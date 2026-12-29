@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=optimal acuity
+Comment=Local-first visual asset manager built with Rust and GPUI
+Exec=optimal-acuity
+Icon=optimal-acuity
+Terminal=false
+Categories=Graphics;Utility;Photography;
+StartupWMClass=optimal-acuity
