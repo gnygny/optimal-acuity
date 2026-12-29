@@ -1461,7 +1461,7 @@ impl SootyApp {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.search_focused = true;
                 let handle = this.focus_handle.clone();
-                window.focus(&handle, cx);
+                window.focus(&handle);
                 cx.notify();
             }))
             .child(
