@@ -780,23 +780,23 @@ impl SootyApp {
             cx.notify();
             return;
         }
-        if !self.search_focused && key == "space" {
-            if let Some(asset) = self
+        if !self.search_focused
+            && key == "space"
+            && let Some(asset) = self
                 .selected_asset_id
                 .as_deref()
                 .and_then(|id| self.assets.iter().find(|a| a.id == id))
-            {
-                match asset.kind {
-                    AssetKind::Audio => {
-                        self.toggle_audio_play(cx);
-                        return;
-                    }
-                    AssetKind::Video => {
-                        self.toggle_video_play(cx);
-                        return;
-                    }
-                    _ => {}
+        {
+            match asset.kind {
+                AssetKind::Audio => {
+                    self.toggle_audio_play(cx);
+                    return;
                 }
+                AssetKind::Video => {
+                    self.toggle_video_play(cx);
+                    return;
+                }
+                _ => {}
             }
         }
         if !self.search_focused {
