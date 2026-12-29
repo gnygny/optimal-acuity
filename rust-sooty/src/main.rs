@@ -392,8 +392,8 @@ fn run_vault_self_test() -> Result<String, String> {
     let hybrid_key = crypto::MasterKey::combine_hybrid_kem(&x25519_ss, &mlkem_ss);
     let sealed: crypto::SealedBlob = crypto::seal_aead(&hybrid_key, b"sooty-vault-ok")
         .map_err(|e: crypto::CryptoError| e.to_string())?;
-    let opened = crypto::open_aead(&hybrid_key, &sealed)
-        .map_err(|e: crypto::CryptoError| e.to_string())?;
+    let opened =
+        crypto::open_aead(&hybrid_key, &sealed).map_err(|e: crypto::CryptoError| e.to_string())?;
     if opened != b"sooty-vault-ok" {
         return Err("AEAD round-trip payload mismatch".to_string());
     }
@@ -526,7 +526,11 @@ impl SootyApp {
                 .iter()
                 .filter(|a| !a.trashed && a.folder_idx.is_none())
                 .count(),
-            ScopeFilter::Recent => self.assets.iter().filter(|a| !a.trashed && a.recent).count(),
+            ScopeFilter::Recent => self
+                .assets
+                .iter()
+                .filter(|a| !a.trashed && a.recent)
+                .count(),
             ScopeFilter::Duplicates => self.duplicate_count(),
             ScopeFilter::Trash => self.assets.iter().filter(|a| a.trashed).count(),
             ScopeFilter::Folder(idx) => self
@@ -622,7 +626,12 @@ impl SootyApp {
                         cx.notify();
                     }))
                     .child(label)
-                    .child(div().text_xs().text_color(rgb(p.muted)).child(count.to_string())),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .child(count.to_string()),
+                    ),
             );
         }
 
@@ -652,7 +661,12 @@ impl SootyApp {
                         cx.notify();
                     }))
                     .child(div().min_w_0().truncate().child(label))
-                    .child(div().text_xs().text_color(rgb(p.muted)).child(count.to_string())),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .child(count.to_string()),
+                    ),
             );
         }
 
@@ -722,12 +736,11 @@ impl SootyApp {
                             .text_color(rgb(p.fg))
                             .child("optimal acuity"),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(p.accent))
-                            .child(if fr { "Natif Rust · GPUI" } else { "Native Rust · GPUI" }),
-                    ),
+                    .child(div().text_xs().text_color(rgb(p.accent)).child(if fr {
+                        "Natif Rust · GPUI"
+                    } else {
+                        "Native Rust · GPUI"
+                    })),
             )
             .child(
                 div()
@@ -989,16 +1002,11 @@ impl SootyApp {
                             .items_center()
                             .justify_between()
                             .pt(px(2.0))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(p.muted))
-                                    .child(format!(
-                                        "{} · {}",
-                                        asset.ext,
-                                        format_size(asset.size_kb)
-                                    )),
-                            )
+                            .child(div().text_xs().text_color(rgb(p.muted)).child(format!(
+                                "{} · {}",
+                                asset.ext,
+                                format_size(asset.size_kb)
+                            )))
                             .child(swatch_row),
                     ),
             );
@@ -1384,7 +1392,11 @@ impl SootyApp {
 
         let kpis = vec![
             (
-                if fr { "Fichiers actifs" } else { "Active files" },
+                if fr {
+                    "Fichiers actifs"
+                } else {
+                    "Active files"
+                },
                 active.len().to_string(),
             ),
             (
