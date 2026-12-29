@@ -1648,7 +1648,7 @@ impl SootyApp {
         let bar_zone = if height > 190.0 { 102.0 } else { 76.0 };
         let mirror_zone = if height > 190.0 { 20.0 } else { 14.0 };
         let (env, fft, peaks) = build_spectrum_64(
-            AUDIO_SPECTRUM,
+            &AUDIO_SPECTRUM,
             self.audio_time_sec,
             playing,
             self.spectrum_mode,

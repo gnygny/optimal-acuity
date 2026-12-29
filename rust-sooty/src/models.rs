@@ -146,7 +146,7 @@ pub enum ModalKind {
     Lightbox,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssetKind {
     Image,
     Raw,
