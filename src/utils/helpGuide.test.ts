@@ -15,7 +15,6 @@ test('help guide contains unique section IDs covering core app areas', () => {
     'formats',
     'browsing',
     'search',
-    'canvas',
     'inspector',
     'statistics',
     'ai-mcp',
@@ -38,9 +37,9 @@ test('filterHelpSections narrows results by keyword and category', () => {
   assert.equal(focalResults.length, 1);
   assert.equal(focalResults[0].id, 'search');
 
-  const scoped = filterHelpSections(HELP_SECTIONS, '', 'canvas', true);
+  const scoped = filterHelpSections(HELP_SECTIONS, '', 'statistics', true);
   assert.equal(scoped.length, 1);
-  assert.equal(scoped[0].id, 'canvas');
+  assert.equal(scoped[0].id, 'statistics');
 
   const empty = filterHelpSections(HELP_SECTIONS, 'zzzz-nonexistent-term-999', 'all', false);
   assert.equal(empty.length, 0);

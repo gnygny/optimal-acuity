@@ -42,7 +42,6 @@ export type HelpCategoryId =
   | 'formats'
   | 'browsing'
   | 'search'
-  | 'canvas'
   | 'inspector'
   | 'statistics'
   | 'ai-mcp'
@@ -102,14 +101,14 @@ export const HELP_QUICK_START: Array<{
   },
   {
     step: '03',
-    title: { fr: 'Organiser & assembler', en: 'Organize & compose' },
+    title: { fr: 'Organiser & analyser', en: 'Organize & analyze' },
     description: {
-      fr: 'Créez des piles, renommez par lot, comparez 2 à 4 fichiers ou composez un moodboard infini dans Canvas Yarn.',
-      en: 'Build stacks, batch-rename, compare 2–4 items side by side, or compose boards in Yarn Canvas.',
+      fr: 'Créez des piles, renommez par lot, comparez 2 à 4 fichiers côte à côte et consultez vos statistiques.',
+      en: 'Build stacks, batch-rename, compare 2–4 items side by side, and inspect library statistics.',
     },
     action: {
-      label: { fr: 'Ouvrir Canvas Yarn', en: 'Open Yarn Canvas' },
-      target: { type: 'nav', section: 'canvas' },
+      label: { fr: 'Ouvrir les Statistiques', en: 'Open Statistics' },
+      target: { type: 'nav', section: 'stats' },
     },
   },
   {
@@ -138,8 +137,8 @@ export const HELP_SECTIONS: HelpSection[] = [
     },
     steps: [
       {
-        fr: 'Utilisez la barre latérale gauche pour naviguer entre la Bibliothèque, les dossiers, les dossiers intelligents et Canvas Yarn.',
-        en: 'Use the left sidebar to switch between the Library, folders, smart folders, and Yarn Canvas.',
+        fr: 'Utilisez la barre latérale gauche pour naviguer entre la Bibliothèque, les dossiers et les dossiers intelligents.',
+        en: 'Use the left sidebar to switch between the Library, folders, and smart folders.',
       },
       {
         fr: 'En bas de la barre latérale, accédez dans l’ordre à Statistiques, Aide, Réglages, puis au thème clair/sombre et aux 10 langues.',
@@ -485,60 +484,6 @@ export const HELP_SECTIONS: HelpSection[] = [
     actions: [
       { label: { fr: 'Tester rating:>=4', en: 'Try rating:>=4' }, target: { type: 'search', query: 'rating:>=4' } },
       { label: { fr: 'Tester has:note', en: 'Try has:note' }, target: { type: 'search', query: 'has:note' } },
-    ],
-  },
-  {
-    id: 'canvas',
-    group: 'workflow',
-    shortLabel: { fr: 'Canvas', en: 'Canvas' },
-    title: { fr: 'Canvas Yarn (moodboard infini)', en: 'Yarn Canvas (Infinite Moodboard)' },
-    summary: {
-      fr: 'Un espace libre pour relier vos idées, assembler des références, annoter à main levée et préparer des directions artistiques.',
-      en: 'A freeform board to connect references, attach sticky notes, sketch annotations, and map out art direction.',
-    },
-    steps: [
-      {
-        fr: 'Ouvrez Canvas Yarn depuis la barre latérale gauche.',
-        en: 'Open Yarn Canvas from the left navigation sidebar.',
-      },
-      {
-        fr: 'Ajoutez des fichiers de la bibliothèque, des notes autocollantes (post-its) ou des cartes d’échantillons couleur.',
-        en: 'Insert library assets, sticky notes, or color swatch cards onto the board.',
-      },
-      {
-        fr: 'Utilisez l’outil Pinceau ou Flèche de liaison pour relier visuellement vos éléments et expliciter vos idées.',
-        en: 'Use the freehand Brush or Connector Arrow tool to sketch callouts and visually link related cards.',
-      },
-      {
-        fr: 'Verrouillez les éléments clés, cliquez sur Aligner en grille pour ranger rapidement, puis zoomez ou déplacez la toile.',
-        en: 'Lock key items, press Tidy Grid to neatly align nodes, and pan or zoom freely across the canvas.',
-      },
-    ],
-    features: [
-      {
-        title: { fr: 'Objets combinables', en: 'Mixable Nodes' },
-        description: {
-          fr: 'Images/assets de la bibliothèque, notes texte et cartes chromatiques vivent côte à côte sur le même tableau.',
-          en: 'Library assets, sticky notes, and color swatches sit side by side on a single interactive surface.',
-        },
-      },
-      {
-        title: { fr: 'Encre & connecteurs', en: 'Ink & Connector Arrows' },
-        description: {
-          fr: 'Tracez à main levée ou créez des flèches reliant deux éléments ; effacez uniquement l’encre ou les éléments sélectionnés.',
-          en: 'Draw freehand annotations or draw linking arrows; clear only ink strokes or remove selected nodes cleanly.',
-        },
-      },
-      {
-        title: { fr: 'Verrouillage & rangement automatique', en: 'Locking & Tidy Grid' },
-        description: {
-          fr: 'Protégez vos compositions finalisées contre les déplacements accidentels et alignez vos cartes en un clic.',
-          en: 'Lock finalized nodes to prevent accidental drags and snap cards into a clean grid in one click.',
-        },
-      },
-    ],
-    actions: [
-      { label: { fr: 'Ouvrir Canvas Yarn', en: 'Open Yarn Canvas' }, target: { type: 'nav', section: 'canvas' } },
     ],
   },
   {

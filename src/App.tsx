@@ -14,7 +14,6 @@ import {
   Inbox,
   Keyboard,
   Layers,
-  LayoutDashboard,
   Lock,
   Maximize2,
   Menu,
@@ -43,7 +42,6 @@ import type {
   AiPlan,
   AiSearchSettings,
   AssetItem,
-  CanvasBoard,
   EncryptedVaultEnvelope,
   FolderItem,
   HistorySnapshot,
@@ -86,7 +84,6 @@ import { LightboxModal } from './components/LightboxModal';
 import { SaveSettingsCard } from './components/SaveSettingsCard';
 import { StatisticsPanel } from './components/StatisticsPanel';
 import { HelpPanel } from './components/HelpPanel';
-import { YarnCanvasPanel } from './components/YarnCanvasPanel';
 import { CompareModal } from './components/CompareModal';
 import { BatchActionBar } from './components/BatchActionBar';
 import { SaveUrlModal } from './components/SaveUrlModal';
@@ -195,19 +192,6 @@ const HELP_NAV_LABELS: Record<LocaleCode, string> = {
   es: 'Ayuda',
   'pt-BR': 'Ajuda',
   ru: 'Справка',
-};
-
-const CANVAS_NAV_LABELS: Record<LocaleCode, string> = {
-  fr: 'Canvas Yarn',
-  en: 'Yarn Canvas',
-  'zh-CN': 'Yarn 画布',
-  'zh-TW': 'Yarn 畫布',
-  ja: 'Yarn キャンバス',
-  ko: 'Yarn 캔버스',
-  de: 'Yarn-Leinwand',
-  es: 'Lienzo Yarn',
-  'pt-BR': 'Tela Yarn',
-  ru: 'Холст Yarn',
 };
 
 const CONNECTIONS_TAB_LABELS: Record<LocaleCode, string> = {
@@ -474,47 +458,6 @@ export default function App() {
     return DEFAULT_LOCAL_API_CONFIG;
   });
 
-  const [canvasBoard, setCanvasBoard] = useState<CanvasBoard>(() => {
-    try {
-      const raw = localStorage.getItem('oa_yarn_board_v1');
-      if (raw) return JSON.parse(raw) as CanvasBoard;
-    } catch {
-      // ignore
-    }
-    const visualSeed = initialState.assets
-      .filter((a) => !a.trashed && (a.kind === 'image' || a.kind === 'raw'))
-      .slice(0, 3);
-    return {
-      id: 'board-default',
-      name: 'Moodboard Principal',
-      nodes: [
-        ...visualSeed.map((a, i) => ({
-          id: `seed-node-${a.id}`,
-          type: 'asset' as const,
-          assetId: a.id,
-          x: 64 + i * 240,
-          y: 72 + (i % 2) * 32,
-          width: 204,
-          height: 170,
-          locked: false,
-        })),
-        {
-          id: 'seed-note-1',
-          type: 'note',
-          x: 64,
-          y: 300,
-          width: 230,
-          height: 120,
-          text: 'Direction artistique : matières minérales, lumière basse et cadrages sereins.',
-          color: '#F6EFC9',
-          locked: false,
-        },
-      ],
-      strokes: [],
-      updatedAt: Date.now(),
-    };
-  });
-
   useEffect(() => {
     try {
       localStorage.setItem('oa_tag_groups_v1', JSON.stringify(tagGroups));
@@ -546,14 +489,6 @@ export default function App() {
       // ignore
     }
   }, [localApiConfig]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('oa_yarn_board_v1', JSON.stringify(canvasBoard));
-    } catch {
-      // ignore
-    }
-  }, [canvasBoard]);
 
   useEffect(() => {
     try {
@@ -1497,22 +1432,6 @@ export default function App() {
         >
           <Grid className="h-4 w-4 shrink-0" />
           <span className="truncate">{t.navLibrary}</span>
-        </button>
-        <button
-          type="button"
-          data-testid="nav-canvas-button"
-          onClick={() => {
-            setActiveNav('canvas');
-            setMobileMenuOpen(false);
-          }}
-          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
-            activeNav === 'canvas'
-              ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
-              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
-          }`}
-        >
-          <LayoutDashboard className="h-4 w-4 shrink-0" />
-          <span className="truncate">{CANVAS_NAV_LABELS[locale]}</span>
         </button>
       </nav>
 
@@ -2480,19 +2399,6 @@ export default function App() {
               onOpenQuickWall={() => setShowQuickWall(true)}
               onOpenSaveUrl={() => setShowSaveUrlModal(true)}
               onOpenShortcuts={() => setShowShortcutsModal(true)}
-            />
-          )}
-
-          {activeNav === 'canvas' && (
-            <YarnCanvasPanel
-              board={canvasBoard}
-              assets={assets}
-              locale={locale}
-              onUpdateBoard={setCanvasBoard}
-              onSelectAsset={(assetId) => {
-                setSelectedAssetId(assetId);
-                setActiveNav('library');
-              }}
             />
           )}
 

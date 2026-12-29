@@ -129,38 +129,6 @@ export interface TagGroup {
   tags: string[];
 }
 
-export type CanvasNodeType = 'asset' | 'note' | 'color';
-
-export interface CanvasNode {
-  id: string;
-  type: CanvasNodeType;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  assetId?: string;
-  text?: string;
-  color?: string;
-  locked?: boolean;
-  note?: string;
-}
-
-export interface CanvasStroke {
-  id: string;
-  kind: 'brush' | 'arrow';
-  color: string;
-  width: number;
-  points: { x: number; y: number }[];
-}
-
-export interface CanvasBoard {
-  id: string;
-  name: string;
-  nodes: CanvasNode[];
-  strokes: CanvasStroke[];
-  updatedAt: number;
-}
-
 export interface HistoryAssetState {
   name: string;
   tags: string[];
@@ -263,7 +231,7 @@ export interface EncryptedVaultEnvelope {
   updatedAt: number;
 }
 
-export type ActiveNavSection = 'library' | 'canvas' | 'stats' | 'help' | 'settings';
+export type ActiveNavSection = 'library' | 'stats' | 'help' | 'settings';
 
 export type SettingsTab =
   | 'general'
