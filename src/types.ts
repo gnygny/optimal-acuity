@@ -263,7 +263,7 @@ export interface EncryptedVaultEnvelope {
   updatedAt: number;
 }
 
-export type ActiveNavSection = 'library' | 'canvas' | 'stats' | 'settings';
+export type ActiveNavSection = 'library' | 'canvas' | 'stats' | 'help' | 'settings';
 
 export type SettingsTab =
   | 'general'

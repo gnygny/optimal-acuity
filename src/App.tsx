@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  BookOpen,
   CheckSquare,
   ChevronRight,
   Clock,
@@ -84,6 +85,7 @@ import { LibraryDisplayBar } from './components/LibraryDisplayBar';
 import { LightboxModal } from './components/LightboxModal';
 import { SaveSettingsCard } from './components/SaveSettingsCard';
 import { StatisticsPanel } from './components/StatisticsPanel';
+import { HelpPanel } from './components/HelpPanel';
 import { YarnCanvasPanel } from './components/YarnCanvasPanel';
 import { CompareModal } from './components/CompareModal';
 import { BatchActionBar } from './components/BatchActionBar';
@@ -180,6 +182,19 @@ const STATS_NAV_LABELS: Record<LocaleCode, string> = {
   es: 'Estadísticas',
   'pt-BR': 'Estatísticas',
   ru: 'Статистика',
+};
+
+const HELP_NAV_LABELS: Record<LocaleCode, string> = {
+  fr: 'Aide',
+  en: 'Help',
+  'zh-CN': '帮助',
+  'zh-TW': '說明',
+  ja: 'ヘルプ',
+  ko: '도움말',
+  de: 'Hilfe',
+  es: 'Ayuda',
+  'pt-BR': 'Ajuda',
+  ru: 'Справка',
 };
 
 const CANVAS_NAV_LABELS: Record<LocaleCode, string> = {
@@ -1684,6 +1699,23 @@ export default function App() {
 
         <button
           type="button"
+          data-testid="nav-help-button"
+          onClick={() => {
+            setActiveNav('help');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
+            activeNav === 'help'
+              ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+          }`}
+        >
+          <BookOpen className="h-4 w-4 shrink-0" />
+          <span className="truncate">{HELP_NAV_LABELS[locale]}</span>
+        </button>
+
+        <button
+          type="button"
           data-testid="nav-settings-button"
           onClick={() => {
             setActiveNav('settings');
@@ -2422,6 +2454,32 @@ export default function App() {
                 setSelectedAssetId(assetId);
                 setActiveNav('library');
               }}
+            />
+          )}
+
+          {activeNav === 'help' && (
+            <HelpPanel
+              locale={locale}
+              onOpenNav={(section) => {
+                setActiveNav(section);
+                setMobileMenuOpen(false);
+              }}
+              onOpenSettingsTab={(tab) => {
+                setSettingsTab(tab);
+                setActiveNav('settings');
+                setMobileMenuOpen(false);
+              }}
+              onRunSearch={(query) => {
+                setSimilarSource(null);
+                setScope({ type: 'all' });
+                setFormatTab('all');
+                setColorHex(null);
+                setSearchQuery(query);
+                setActiveNav('library');
+              }}
+              onOpenQuickWall={() => setShowQuickWall(true)}
+              onOpenSaveUrl={() => setShowSaveUrlModal(true)}
+              onOpenShortcuts={() => setShowShortcutsModal(true)}
             />
           )}
 
