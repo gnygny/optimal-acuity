@@ -639,7 +639,11 @@ fn matches_query(asset: &LibraryAsset, raw_query: &str) -> bool {
             continue;
         }
         if let Some(val) = token.strip_prefix("tag:") {
-            if !asset.tags.iter().any(|t| t.to_ascii_lowercase().contains(val)) {
+            if !asset
+                .tags
+                .iter()
+                .any(|t| t.to_ascii_lowercase().contains(val))
+            {
                 return false;
             }
             continue;
@@ -1537,13 +1541,7 @@ impl SootyApp {
                                 this.dark_mode = !this.dark_mode;
                                 cx.notify();
                             }))
-                            .child(
-                                div()
-                                    .w(px(10.0))
-                                    .h(px(10.0))
-                                    .rounded_md()
-                                    .bg(rgb(p.accent)),
-                            )
+                            .child(div().w(px(10.0)).h(px(10.0)).rounded_md().bg(rgb(p.accent)))
                             .child(if fr { "Thèmes" } else { "Themes" }),
                     )
                     .child(
@@ -1620,8 +1618,8 @@ impl SootyApp {
                     .child(div().w_full().h(px(1.5)).rounded_md().bg(rgba(cap_col)))
                     .child(div().w_full().h(px(bar_h)).rounded_md().bg(rgb(bar_col))),
             );
-            mirror_bars = mirror_bars
-                .child(div().flex_1().h(px(mir_h)).rounded_md().bg(rgba(mir_col)));
+            mirror_bars =
+                mirror_bars.child(div().flex_1().h(px(mir_h)).rounded_md().bg(rgba(mir_col)));
         }
 
         div()
@@ -1693,7 +1691,14 @@ impl SootyApp {
                             ),
                     ),
             )
-            .child(div().flex().flex_col().w_full().child(top_bars).child(mirror_bars))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .child(top_bars)
+                    .child(mirror_bars),
+            )
             .child(
                 div()
                     .flex()
@@ -2438,15 +2443,11 @@ impl SootyApp {
                             .items_center()
                             .gap(px(4.0))
                             .text_xs()
-                            .child(
-                                div()
-                                    .text_color(rgb(p.muted))
-                                    .child(if fr {
-                                        "Votre inspiration,"
-                                    } else {
-                                        "Your inspiration,"
-                                    }),
-                            )
+                            .child(div().text_color(rgb(p.muted)).child(if fr {
+                                "Votre inspiration,"
+                            } else {
+                                "Your inspiration,"
+                            }))
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -2537,11 +2538,7 @@ impl SootyApp {
                                             .justify_center()
                                             .p(px(5.0))
                                             .rounded_md()
-                                            .bg(rgb(if grid_active {
-                                                p.accent
-                                            } else {
-                                                p.card_bg
-                                            }))
+                                            .bg(rgb(if grid_active { p.accent } else { p.card_bg }))
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.view_mode = ViewMode::Grid;
@@ -2566,11 +2563,7 @@ impl SootyApp {
                                             .justify_center()
                                             .p(px(5.0))
                                             .rounded_md()
-                                            .bg(rgb(if list_active {
-                                                p.accent
-                                            } else {
-                                                p.card_bg
-                                            }))
+                                            .bg(rgb(if list_active { p.accent } else { p.card_bg }))
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.view_mode = ViewMode::List;
