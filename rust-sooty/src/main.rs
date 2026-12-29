@@ -1354,7 +1354,7 @@ impl SootyApp {
                                 this.modal = ModalKind::EagleImport;
                                 cx.notify();
                             }))
-                            .child(if fr { "Eagle" } else { "Eagle" }),
+                            .child("Eagle"),
                     )
                     .child(
                         div()
@@ -3865,7 +3865,7 @@ impl SootyApp {
                 let target_id = asset.id.clone();
                 let mut crop_row = div().flex().flex_wrap().gap(px(4.0));
                 for (i, (cm, lbl)) in [
-                    (CropMode::Off, if fr { "Off" } else { "Off" }),
+                    (CropMode::Off, "Off"),
                     (CropMode::Free, if fr { "Libre" } else { "Free" }),
                     (CropMode::Square, "1:1"),
                     (CropMode::FourThree, "4:3"),

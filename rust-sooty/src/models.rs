@@ -214,6 +214,7 @@ pub struct SmartFolderItem {
 
 #[derive(Clone)]
 pub struct PluginItem {
+    #[allow(dead_code)]
     pub id: &'static str,
     pub name_fr: &'static str,
     pub name_en: &'static str,
