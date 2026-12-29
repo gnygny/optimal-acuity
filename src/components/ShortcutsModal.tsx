@@ -10,6 +10,7 @@ interface ShortcutsModalProps {
 export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ locale, onClose }) => {
   const isFr = locale === 'fr';
   const rows = [
+    { keys: '⌘K / Ctrl+K', desc: isFr ? 'Ouvrir le Mur rapide' : 'Open Quick Library Wall' },
     { keys: '⌘F / Ctrl+F', desc: isFr ? 'Rechercher (syntaxe avancée)' : 'Focus search (advanced syntax)' },
     { keys: 'E', desc: isFr ? 'Éditer Markdown dans l’inspecteur' : 'Edit Markdown in inspector' },
     { keys: '← / →', desc: isFr ? 'Fichier précédent / suivant (aperçu)' : 'Previous / next item (quick look)' },
@@ -22,14 +23,15 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ locale, onClose 
   ];
 
   const searchExamples = [
-    'shape:landscape width:>2000',
+    '(affiche OR photo) -draft',
+    'format:jpg,png shape:landscape',
     'size:1mb..10mb rating:>=4',
     'duration:20s..1m',
-    'has:ocr has:note -tag:draft',
-    'camera:R5 iso:>=400',
-    'tag:post* | type:audio',
+    'focal:24..70 taken:2026-03',
+    'has:ocr has:author words:>5000',
+    'storage:linked modified:>1y',
+    '标签:poster 评分:>=4',
     'name:/^IMG_\\d+/',
-    'added:7d',
   ];
 
   return (

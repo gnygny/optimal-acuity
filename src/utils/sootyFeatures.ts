@@ -347,6 +347,7 @@ export const MCP_TOOLS_CATALOG: { name: string; scope: 'read' | 'write' | 'plan'
   { name: 'create_folder', scope: 'write' },
   { name: 'create_smart_folder', scope: 'write' },
   { name: 'run_plugin_command', scope: 'write' },
+  { name: 'show_in_sooty', scope: 'read' },
 ];
 
 export function buildMcpConfigJson(port: number): string {
@@ -364,6 +365,19 @@ export function buildMcpConfigJson(port: number): string {
   );
 }
 
+export function buildClaudeCodeCommand(port: number): string {
+  return `claude mcp add optimal-acuity -- sooty-mcp-bridge --port ${port}`;
+}
+
+export function buildOtherAssistantPrompt(port: number): string {
+  return `Connect to my local optimal acuity MCP server via stdio command "sooty-mcp-bridge --port ${port}". Use read-only tools first (search_assets, get_assets, list_folders) and always call propose_changes before editing existing items.`;
+}
+
 export function buildLocalApiCurl(port: number, token: string): string {
   return `curl -G -H "Authorization: Bearer ${token}" \\\n  --data-urlencode "query=rating:>=4 size:<10mb" \\\n  http://127.0.0.1:${port}/api/v1/search`;
 }
+
+export function buildPowerShellApiCurl(port: number, token: string): string {
+  return `$T = "${token}"\ncurl.exe -G -H "Authorization: Bearer $T" \`\n  --data-urlencode "query=rating:>=4 size:<10mb" \`\n  http://127.0.0.1:${port}/api/v1/search`;
+}
+

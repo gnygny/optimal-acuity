@@ -29,6 +29,13 @@ export type SearchField =
   | 'region'
   | 'camera'
   | 'iso'
+  | 'focal'
+  | 'taken'
+  | 'modified'
+  | 'storage'
+  | 'words'
+  | 'font'
+  | 'gps'
   | 'taggroup';
 
 export interface ParsedClause {
@@ -100,20 +107,114 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function tokenizeQuery(input: string): string[] {
-  const normalized = input
+const FIELD_ALIASES: Record<string, SearchField> = {
+  format: 'ext',
+  标签: 'tag',
+  评分: 'rating',
+  大小: 'size',
+  类型: 'type',
+  格式: 'ext',
+  文件夹: 'folder',
+  颜色: 'color',
+  时长: 'duration',
+  备注: 'note',
+  名称: 'name',
+  原名: 'original',
+  相机: 'camera',
+  区域: 'region',
+  标签组: 'taggroup',
+  焦距: 'focal',
+  字数: 'words',
+  字体: 'font',
+  存储: 'storage',
+  修改: 'modified',
+  添加: 'added',
+};
+
+function normalizeQueryString(input: string): string {
+  return input
     .replace(/：/g, ':')
+    .replace(/[“”]/g, '"')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
     .replace(/｜/g, ' OR ')
     .replace(/\s*\|\s*/g, ' OR ')
-    .replace(/\s+或\s+/g, ' OR ')
-    .replace(/[（）()]/g, ' ');
+    .replace(/\s+或\s+/g, ' OR ');
+}
+
+function tokenizeQuery(input: string): string[] {
+  const normalized = normalizeQueryString(input).replace(/[()]/g, ' ');
   const tokens: string[] = [];
-  const regex = /(-?[a-zA-Z]+:(?:>=|<=|>|<|=)?(?:"[^"]+"|\/[^/]+\/|\S+))|(-?"[^"]+")|(\S+)/g;
+  const regex =
+    /(-?[\p{L}a-zA-Z]+:(?:>=|<=|>|<|=)?(?:"[^"]+"|\/[^/]+\/|\S+))|(-?"[^"]+")|(\S+)/gu;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(normalized)) !== null) {
     tokens.push(match[0]);
   }
   return tokens;
+}
+
+function parseFocalMm(raw: string): number | null {
+  const m = raw.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(?:mm)?$/);
+  return m ? parseFloat(m[1]) : null;
+}
+
+function parseIsoDateBound(raw: string, isEnd = false): number | null {
+  const s = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const ms = Date.parse(`${s}T${isEnd ? '23:59:59.999' : '00:00:00.000'}Z`);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (/^\d{4}-\d{2}$/.test(s)) {
+    const [y, m] = s.split('-').map(Number);
+    const ms = isEnd
+      ? Date.UTC(y, m, 0, 23, 59, 59, 999)
+      : Date.UTC(y, m - 1, 1, 0, 0, 0, 0);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function matchesDateExpr(timestamp: number | undefined, rawVal: string, op: ParsedClause['op'], now: number): boolean {
+  if (typeof timestamp !== 'number') return false;
+  const valLower = rawVal.trim().toLowerCase();
+  const dayMs = 86_400_000;
+  if (valLower === 'today' || valLower === "aujourd'hui") {
+    return now - timestamp <= dayMs;
+  }
+  if (valLower.includes('..')) {
+    const [loRaw, hiRaw] = valLower.split('..');
+    const lo = loRaw ? parseIsoDateBound(loRaw, false) : -Infinity;
+    const hi = hiRaw ? parseIsoDateBound(hiRaw, true) : Infinity;
+    if (lo === null || hi === null) return false;
+    return timestamp >= lo && timestamp <= hi;
+  }
+  const rel = valLower.match(/^(\d+)(d|j|w|m|y)$/);
+  if (rel) {
+    const count = parseInt(rel[1], 10);
+    const mult = rel[2] === 'y' ? 365 : rel[2] === 'm' ? 30 : rel[2] === 'w' ? 7 : 1;
+    const threshold = count * mult * dayMs;
+    const age = now - timestamp;
+    if (op === '>' || op === '>=') return age >= threshold;
+    return age <= threshold;
+  }
+  const start = parseIsoDateBound(valLower, false);
+  const end = parseIsoDateBound(valLower, true);
+  if (start !== null && end !== null) {
+    return timestamp >= start && timestamp <= end;
+  }
+  return false;
+}
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
 }
 
 export function parseDurationSec(raw: string): number | null {
@@ -186,6 +287,13 @@ export function parseSearchQuery(query: string): ParsedQuery {
     'region',
     'camera',
     'iso',
+    'focal',
+    'taken',
+    'modified',
+    'storage',
+    'words',
+    'font',
+    'gps',
     'taggroup',
   ]);
 
@@ -205,14 +313,17 @@ export function parseSearchQuery(query: string): ParsedQuery {
       continue;
     }
 
-    const fieldMatch = tok.match(/^(-?)([a-zA-Z]+):(>=|<=|>|<|=)?(.*)$/);
-    if (fieldMatch && fieldSet.has(fieldMatch[2].toLowerCase())) {
+    const fieldMatch = tok.match(/^(-?)([\p{L}a-zA-Z]+):(>=|<=|>|<|=)?(.*)$/u);
+    const rawKey = fieldMatch ? fieldMatch[2] : '';
+    const resolvedField = fieldMatch
+      ? (FIELD_ALIASES[rawKey] ?? FIELD_ALIASES[rawKey.toLowerCase()] ?? (fieldSet.has(rawKey.toLowerCase()) ? (rawKey.toLowerCase() as SearchField) : undefined))
+      : undefined;
+    if (fieldMatch && resolvedField) {
       const negated = fieldMatch[1] === '-' || pendingNot;
       pendingNot = false;
-      const field = fieldMatch[2].toLowerCase() as SearchField;
       const op = (fieldMatch[3] as ParsedClause['op']) || '=';
       const value = fieldMatch[4].replace(/^"|"$/g, '');
-      const clause: ParsedClause = { negated, field, op, value };
+      const clause: ParsedClause = { negated, field: resolvedField, op, value };
       clauses.push(clause);
       currentGroup.push(clause);
       continue;
@@ -348,6 +459,57 @@ function matchClause(
         result = matchPattern(asset.exif?.camera ?? '', clause.value);
         break;
       }
+      case 'focal': {
+        const focalVal =
+          asset.exif?.focalLengthMm ??
+          (asset.exif?.focalLength ? parseFocalMm(asset.exif.focalLength) : null);
+        result =
+          focalVal !== null &&
+          compareNumberOrRange(focalVal, clause.value, clause.op, parseFocalMm);
+        break;
+      }
+      case 'taken': {
+        result = matchesDateExpr(asset.exif?.takenAt ?? asset.createdAt, clause.value, clause.op, now);
+        break;
+      }
+      case 'modified': {
+        result = matchesDateExpr(asset.modifiedAt ?? asset.lastUsedAt, clause.value, clause.op, now);
+        break;
+      }
+      case 'storage': {
+        const mode = asset.storageMode ?? 'copy';
+        result = mode === valLower;
+        break;
+      }
+      case 'words': {
+        const inferred =
+          asset.wordCount ??
+          (asset.markdownContent
+            ? asset.markdownContent.trim().split(/\s+/).filter(Boolean).length
+            : asset.ebookChapter
+            ? asset.ebookChapter.paragraphs.join(' ').trim().split(/\s+/).filter(Boolean).length
+            : 0);
+        result = inferred > 0 && compareNumberOrRange(inferred, clause.value, clause.op, numParse);
+        break;
+      }
+      case 'font': {
+        const fonts = [asset.fontFamily ?? '', asset.webMeta?.font ?? ''].join(' ');
+        result = matchPattern(fonts, clause.value);
+        break;
+      }
+      case 'gps': {
+        if (asset.exif?.gps) {
+          const parts = clause.value.split(',').map((s) => s.trim());
+          const lat = parseFloat(parts[0]);
+          const lon = parseFloat(parts[1]);
+          const radiusKm = parseFloat((parts[2] ?? '5').replace(/km$/i, ''));
+          if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(radiusKm)) {
+            result =
+              haversineKm(asset.exif.gps.lat, asset.exif.gps.lon, lat, lon) <= radiusKm;
+          }
+        }
+        break;
+      }
       case 'name': {
         result = matchPattern(asset.name, clause.value);
         break;
@@ -395,25 +557,12 @@ function matchClause(
         else if (valLower === 'url') result = Boolean(asset.sourceUrl?.trim());
         else if (valLower === 'crop') result = Boolean(asset.crop);
         else if (valLower === 'stack') result = Boolean(asset.stackId);
+        else if (valLower === 'installed') result = Boolean(asset.fontInstalled);
+        else if (valLower === 'author') result = Boolean(asset.author?.trim());
         break;
       }
       case 'added': {
-        const dayMs = 86_400_000;
-        if (valLower === 'today' || valLower === "aujourd'hui") {
-          result = now - asset.createdAt <= dayMs;
-        } else {
-          const rel = valLower.match(/^(\d+)(d|j|w|m|y)$/);
-          if (rel) {
-            const count = parseInt(rel[1], 10);
-            const mult =
-              rel[2] === 'y' ? 365 : rel[2] === 'm' ? 30 : rel[2] === 'w' ? 7 : 1;
-            result = now - asset.createdAt <= count * mult * dayMs;
-          } else if (/^\d{4}-\d{2}$/.test(valLower)) {
-            const d = new Date(asset.createdAt);
-            const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-            result = ym === valLower;
-          }
-        }
+        result = matchesDateExpr(asset.createdAt, clause.value, clause.op, now);
         break;
       }
       case 'ext': {
@@ -467,6 +616,23 @@ export function matchesAssetQuery(
 
   const tagGroups = options?.tagGroups ?? [];
   const now = options?.now ?? Date.now();
+  const normalized = normalizeQueryString(query).trim();
+
+  // Handle parenthesized sub-expressions like "(poster OR photo) -draft"
+  if (normalized.includes('(') && normalized.includes(')')) {
+    const groups: string[] = [];
+    const remainder = normalized.replace(/\(([^()]+)\)/g, (_, inner: string) => {
+      groups.push(inner.trim());
+      return ' ';
+    }).trim();
+    const groupsOk = groups.every((g) =>
+      matchesAssetQuery(asset, g, folderNames, null, { tagGroups, now })
+    );
+    if (!groupsOk) return false;
+    if (!remainder) return true;
+    return matchesAssetQuery(asset, remainder, folderNames, null, { tagGroups, now });
+  }
+
   const parsed = parseSearchQuery(query);
   if (parsed.orGroups.length > 0) {
     return parsed.orGroups.some((group) =>
@@ -543,6 +709,104 @@ export function sortAssets(assets: AssetItem[], sortMode: SortMode, colorTargetH
   }
 }
 
+export function findSimilarByMode(
+  source: AssetItem,
+  pool: AssetItem[],
+  mode: 'content' | 'colors' = 'content',
+  limit = 6
+): AssetItem[] {
+  if (mode === 'colors') {
+    if (!source.colors.length) return [];
+    return pool
+      .filter((a) => a.id !== source.id && !a.trashed && a.colors.length > 0)
+      .map((candidate) => {
+        let sim = 0;
+        for (const sw of source.colors.slice(0, 3)) {
+          const best = Math.min(
+            ...candidate.colors.map((c) => colorDistance(sw.hex, c.hex))
+          );
+          sim += Math.max(0, 1 - best) * (sw.coverage / 100);
+        }
+        return { candidate, score: sim };
+      })
+      .filter((x) => x.score > 0.15)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((x) => x.candidate);
+  }
+  return findSimilarAssets(source, pool, limit);
+}
+
+/** Lightweight offline natural-language description matcher for AI Describe search mode. */
+export function searchByDescription(assets: AssetItem[], phrase: string): AssetItem[] {
+  const tokens = phrase
+    .toLowerCase()
+    .split(/[^a-z0-9\u00c0-\u024f\u4e00-\u9fff]+/i)
+    .filter((t) => t.length >= 2 && !['the', 'and', 'with', 'des', 'les', 'une', 'sur', 'dans', 'pour', 'de', 'la', 'le'].includes(t));
+  if (tokens.length === 0) return assets.filter((a) => !a.trashed);
+
+  return assets
+    .filter((a) => !a.trashed)
+    .map((asset) => {
+      const hay = [
+        asset.aiDescription ?? '',
+        asset.name,
+        asset.notes,
+        asset.ocrText ?? '',
+        asset.kind,
+        asset.tags.join(' '),
+        asset.webMeta?.title ?? '',
+        asset.webMeta?.excerpt ?? '',
+        asset.annotations.map((an) => an.label).join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      let score = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) {
+          score += (asset.aiDescription ?? '').toLowerCase().includes(tok) ? 3 : 1.5;
+        }
+      }
+      return { asset, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.asset);
+}
+
+export const SEARCH_SYNTAX_EXAMPLES: { groupFr: string; groupEn: string; items: { query: string; labelFr: string; labelEn: string }[] }[] = [
+  {
+    groupFr: 'Combinaisons & groupes',
+    groupEn: 'Combinations & groups',
+    items: [
+      { query: '(affiche OR photo) -brouillon', labelFr: 'Parenthèses + exclusion', labelEn: 'Parentheses + exclude' },
+      { query: 'tag:post* | type:audio', labelFr: 'Joker * et OU |', labelEn: 'Wildcard * and OR |' },
+      { query: 'name:/^IMG_\\d+/', labelFr: 'Regex /…/', labelEn: 'Regex /…/' },
+    ],
+  },
+  {
+    groupFr: 'Qualité, format & taille',
+    groupEn: 'Quality, format & size',
+    items: [
+      { query: 'rating:>=4 size:<5mb', labelFr: 'Bien notés & légers', labelEn: 'Top-rated & small' },
+      { query: 'format:jpg,png shape:landscape', labelFr: 'Format & orientation', labelEn: 'Format & orientation' },
+      { query: 'duration:20s..1m', labelFr: 'Plage de durée', labelEn: 'Duration range' },
+      { query: 'width:>1920', labelFr: 'Haute résolution', labelEn: 'High resolution' },
+    ],
+  },
+  {
+    groupFr: 'Métadonnées & contenu',
+    groupEn: 'Metadata & content',
+    items: [
+      { query: 'has:ocr has:note', labelFr: 'Avec OCR & notes', labelEn: 'With OCR & notes' },
+      { query: 'camera:R5 iso:>=400', labelFr: 'Boîtier & ISO', labelEn: 'Camera & ISO' },
+      { query: 'bpm:110..135', labelFr: 'Plage BPM audio', labelEn: 'Audio BPM range' },
+      { query: 'added:30d', labelFr: '30 derniers jours', labelEn: 'Last 30 days' },
+      { query: 'storage:copy -has:tag', labelFr: 'Non tagués en copie', labelEn: 'Untagged local copies' },
+    ],
+  },
+];
+
 export function sanitizeUrl(url?: string): string | undefined {
   if (!url) return undefined;
   const trimmed = url.trim();
@@ -556,3 +820,4 @@ export function sanitizeUrl(url?: string): string | undefined {
     return undefined;
   }
 }
+

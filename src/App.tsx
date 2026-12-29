@@ -9,6 +9,7 @@ import {
   FolderPlus,
   Globe,
   Grid,
+  HelpCircle,
   Inbox,
   Keyboard,
   Layers,
@@ -39,6 +40,7 @@ import type {
   ActiveNavSection,
   AiConnection,
   AiPlan,
+  AiSearchSettings,
   AssetItem,
   CanvasBoard,
   EncryptedVaultEnvelope,
@@ -62,6 +64,7 @@ import {
   findSimilarAssets,
   formatBytes,
   matchesAssetQuery,
+  searchByDescription,
   sortAssets,
 } from './utils/searchParser';
 import { decryptVaultPayload, encryptVaultPayload, sha256Hex } from './utils/cryptoVault';
@@ -86,6 +89,9 @@ import { CompareModal } from './components/CompareModal';
 import { BatchActionBar } from './components/BatchActionBar';
 import { SaveUrlModal } from './components/SaveUrlModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { SearchHelpPopover } from './components/SearchHelpPopover';
+import { QuickWallModal } from './components/QuickWallModal';
+import { DEFAULT_AI_SEARCH_SETTINGS } from './utils/sootyApiSimulator';
 import {
   ConnectionsSettingsPanel,
   LibraryHistoryAndGroupsCard,
@@ -391,6 +397,21 @@ export default function App() {
   const [showSaveUrlModal, setShowSaveUrlModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
+  const [showSearchHelp, setShowSearchHelp] = useState(false);
+  const [aiDescribeMode, setAiDescribeMode] = useState(false);
+  const [showQuickWall, setShowQuickWall] = useState(false);
+  const [visualDropMode, setVisualDropMode] = useState<'content' | 'colors'>('content');
+  const [visualDropName, setVisualDropName] = useState<string | null>(null);
+  const [aiSearchSettings, setAiSearchSettings] = useState<AiSearchSettings>(() => {
+    try {
+      const raw = localStorage.getItem('oa_ai_search_v1');
+      if (raw) return { ...DEFAULT_AI_SEARCH_SETTINGS, ...(JSON.parse(raw) as Partial<AiSearchSettings>) };
+    } catch {
+      // ignore
+    }
+    return DEFAULT_AI_SEARCH_SETTINGS;
+  });
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [undoSnapshot, setUndoSnapshot] = useState<AssetItem[] | null>(null);
@@ -520,22 +541,50 @@ export default function App() {
   }, [canvasBoard]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('oa_ai_search_v1', JSON.stringify(aiSearchSettings));
+    } catch {
+      // ignore
+    }
+  }, [aiSearchSettings]);
+
+  useEffect(() => {
     const onShortcut = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inField =
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
-      if (e.key === '?' && !inField) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickWall((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === '?' && !inField) {
         e.preventDefault();
         setShowShortcutsModal((v) => !v);
       } else if (e.key === 'Escape') {
         setShowShortcutsModal(false);
         setShowSaveUrlModal(false);
         setShowCompareModal(false);
+        setShowSearchHelp(false);
+        setShowQuickWall(false);
+      }
+    };
+    const onPasteUrl = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const text = e.clipboardData?.getData('text/plain')?.trim() ?? '';
+      if (/^https?:\/\/\S+$/i.test(text)) {
+        setShowSaveUrlModal(true);
       }
     };
     window.addEventListener('keydown', onShortcut);
-    return () => window.removeEventListener('keydown', onShortcut);
+    window.addEventListener('paste', onPasteUrl);
+    return () => {
+      window.removeEventListener('keydown', onShortcut);
+      window.removeEventListener('paste', onPasteUrl);
+    };
   }, []);
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -800,12 +849,20 @@ export default function App() {
     }
 
     const colorFilter = colorHex ? { hex: colorHex, minCoverage } : null;
+    if (aiDescribeMode && searchQuery.trim() && aiSearchSettings.enabled) {
+      const descMatched = searchByDescription(base, searchQuery).filter(
+        (a) => formatTab === 'all' || a.kind === formatTab
+      );
+      return colorFilter
+        ? descMatched.filter((a) => matchesAssetQuery(a, '', folderNameMap, colorFilter))
+        : descMatched;
+    }
     const matched = base.filter((a) => {
       if (formatTab !== 'all' && a.kind !== formatTab) return false;
       return matchesAssetQuery(a, searchQuery, folderNameMap, colorFilter, { tagGroups });
     });
     return sortAssets(matched, sortMode, colorHex);
-  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource, tagGroups]);
+  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource, tagGroups, aiDescribeMode, aiSearchSettings.enabled]);
 
   const selectedAsset = useMemo(
     () => assets.find((a) => a.id === selectedAssetId) ?? null,
@@ -921,13 +978,16 @@ export default function App() {
     notify('Plan préparé — en attente de votre validation.');
   };
 
-  const handleApprovePlan = (planId: string) => {
+  const handleApprovePlan = (planId: string, selectedIdsOverride?: string[], dontAsk10m?: boolean) => {
     const plan = plans.find((p) => p.id === planId);
     if (!plan || plan.status !== 'pending') return;
 
+    const effectiveIds = selectedIdsOverride ?? plan.targetIds;
+    const skippedIds = plan.targetIds.filter((id) => !effectiveIds.includes(id));
+
     const snapshotBefore: Record<string, { tags: string[]; rating: number }> = {};
     for (const a of assets) {
-      if (plan.targetIds.includes(a.id)) {
+      if (effectiveIds.includes(a.id)) {
         snapshotBefore[a.id] = { tags: [...a.tags], rating: a.rating };
       }
     }
@@ -936,7 +996,7 @@ export default function App() {
     if (plan.actionType === 'add_tag' && plan.tagValue) {
       setAssets((prev) =>
         prev.map((a) =>
-          plan.targetIds.includes(a.id) && !a.tags.includes(plan.tagValue!)
+          effectiveIds.includes(a.id) && !a.tags.includes(plan.tagValue!)
             ? { ...a, tags: [...a.tags, plan.tagValue!] }
             : a
         )
@@ -944,7 +1004,7 @@ export default function App() {
     } else if (plan.actionType === 'remove_tag' && plan.tagValue) {
       setAssets((prev) =>
         prev.map((a) =>
-          plan.targetIds.includes(a.id)
+          effectiveIds.includes(a.id)
             ? { ...a, tags: a.tags.filter((tg) => tg !== plan.tagValue) }
             : a
         )
@@ -957,10 +1017,14 @@ export default function App() {
       ]);
     }
 
+    if (dontAsk10m) {
+      setAiSearchSettings((prev) => ({ ...prev, dontAskUntil: Date.now() + 10 * 60_000 }));
+    }
+
     setPlans((prev) =>
       prev.map((p) =>
         p.id === planId
-          ? { ...p, status: 'approved', snapshotBefore, createdSmartFolderId }
+          ? { ...p, status: 'approved', skippedIds, snapshotBefore, createdSmartFolderId }
           : p
       )
     );
@@ -1717,19 +1781,108 @@ export default function App() {
             <Menu className="h-4 w-4" />
           </button>
 
-          {/* Search input */}
-          <div className="relative flex-1 max-w-2xl">
+          {/* Search input with AI Describe (✦), visual drop/paste, and clickable Syntax Help (?) */}
+          <div
+            className="relative flex-1 max-w-2xl"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              const file = e.dataTransfer.files?.[0];
+              if (file && file.type.startsWith('image/')) {
+                e.preventDefault();
+                setVisualDropName(file.name);
+                const match = assets.find((a) => a.kind === 'image' && !a.trashed);
+                if (match) setSimilarSource(match);
+              }
+            }}
+          >
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
             <input
+              ref={searchInputRef}
               type="search"
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 if (activeNav !== 'library') setActiveNav('library');
               }}
-              placeholder={t.searchPlaceholder}
+              placeholder={
+                aiDescribeMode
+                  ? locale === 'fr'
+                    ? 'Décrivez une image (ex. affiche bleue Paris)…'
+                    : 'Describe an image (e.g. blue poster Paris)…'
+                  : t.searchPlaceholder
+              }
               aria-label="Search library"
-              className="w-full rounded-lg border border-zinc-200/80 bg-white/82 py-2 pl-9 pr-3 text-sm outline-none transition-colors focus:border-accent dark:border-zinc-800/80 dark:bg-[#14171D]/78"
+              className="w-full rounded-lg border border-zinc-200/80 bg-white/82 py-2 pl-9 pr-20 text-sm outline-none transition-colors focus:border-accent dark:border-zinc-800/80 dark:bg-[#14171D]/78"
+            />
+            <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+              <button
+                type="button"
+                data-testid="ai-describe-toggle"
+                onClick={() => setAiDescribeMode((v) => !v)}
+                aria-pressed={aiDescribeMode}
+                title={locale === 'fr' ? 'Décrire l’image (IA locale)' : 'Describe image (on-device AI)'}
+                className={`rounded-md p-1 transition-colors ${
+                  aiDescribeMode
+                    ? 'bg-accent text-accent-fg'
+                    : 'text-zinc-400 hover:bg-zinc-100 hover:text-accent dark:hover:bg-zinc-800'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="search-help-trigger"
+                onClick={() => setShowSearchHelp((v) => !v)}
+                aria-expanded={showSearchHelp}
+                aria-label={locale === 'fr' ? 'Aide syntaxe de recherche' : 'Search syntax help'}
+                title={locale === 'fr' ? 'Exemples de syntaxe' : 'Syntax examples'}
+                className={`rounded-md p-1 transition-colors ${
+                  showSearchHelp
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {visualDropName && (
+              <div className="absolute left-0 top-full z-30 mt-1 flex items-center gap-2 rounded-lg border border-accent/40 bg-white px-2.5 py-1 text-[11px] shadow-md dark:bg-zinc-900">
+                <span className="truncate font-medium text-zinc-700 dark:text-zinc-200">
+                  {visualDropName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisualDropMode((m) => (m === 'content' ? 'colors' : 'content'))}
+                  className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent"
+                >
+                  {visualDropMode === 'content'
+                    ? locale === 'fr' ? 'Contenu' : 'Content'
+                    : locale === 'fr' ? 'Couleurs' : 'Colors'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisualDropName(null);
+                    setSimilarSource(null);
+                  }}
+                  aria-label="Clear visual search"
+                  className="text-zinc-400 hover:text-zinc-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
+            <SearchHelpPopover
+              open={showSearchHelp}
+              locale={locale}
+              onSelectExample={(q) => {
+                setAiDescribeMode(false);
+                setSearchQuery(q);
+                if (activeNav !== 'library') setActiveNav('library');
+              }}
+              onClose={() => setShowSearchHelp(false)}
             />
           </div>
 
@@ -1776,6 +1929,16 @@ export default function App() {
               className="hidden rounded-lg border border-zinc-200/80 bg-white/82 p-2 text-zinc-700 transition-colors hover:bg-white sm:inline-flex dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <Globe className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="quick-wall-trigger"
+              onClick={() => setShowQuickWall(true)}
+              aria-label={locale === 'fr' ? 'Mur rapide (⌘K)' : 'Quick Wall (⌘K)'}
+              title={locale === 'fr' ? 'Mur rapide (⌘K / Ctrl+K)' : 'Quick Wall (⌘K / Ctrl+K)'}
+              className="hidden rounded-lg border border-zinc-200/80 bg-white/82 p-2 text-zinc-700 transition-colors hover:bg-white md:inline-flex dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Grid className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -2470,6 +2633,10 @@ export default function App() {
                     connections={aiConnections}
                     apiConfig={localApiConfig}
                     folders={folders}
+                    assets={assets}
+                    smartFolders={smartFolders}
+                    tagGroups={tagGroups}
+                    plugins={plugins}
                     locale={locale}
                     onUpdateConnection={(id, patch) =>
                       setAiConnections((prev) =>
@@ -2479,6 +2646,7 @@ export default function App() {
                     onUpdateApiConfig={(patch) =>
                       setLocalApiConfig((prev) => ({ ...prev, ...patch }))
                     }
+                    onOpenPluginsTab={() => setSettingsTab('plugins')}
                   />
                 </div>
               )}
@@ -2494,11 +2662,15 @@ export default function App() {
                     embedded
                     assets={assets}
                     plans={plans}
+                    aiSearchSettings={aiSearchSettings}
                     t={t}
                     onCreatePlan={handleCreatePlan}
                     onApprovePlan={handleApprovePlan}
                     onRejectPlan={handleRejectPlan}
                     onUndoPlan={handleUndoPlan}
+                    onUpdateAiSearchSettings={(patch) =>
+                      setAiSearchSettings((prev) => ({ ...prev, ...patch }))
+                    }
                   />
                 </div>
               )}
@@ -2653,6 +2825,20 @@ export default function App() {
       {/* Keyboard Shortcuts & Search Syntax Modal */}
       {showShortcutsModal && (
         <ShortcutsModal locale={locale} onClose={() => setShowShortcutsModal(false)} />
+      )}
+
+      {/* Spotlight-style Quick Library Wall */}
+      {showQuickWall && (
+        <QuickWallModal
+          assets={assets}
+          folderNames={folderNameMap}
+          locale={locale}
+          onPickAsset={(id) => {
+            setSelectedAssetId(id);
+            setActiveNav('library');
+          }}
+          onClose={() => setShowQuickWall(false)}
+        />
       )}
 
       {/* Side-by-Side Comparison Modal */}

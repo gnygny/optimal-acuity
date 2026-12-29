@@ -49,6 +49,9 @@ export interface AssetExif {
   shutter?: string;
   aperture?: string;
   focalLength?: string;
+  focalLengthMm?: number;
+  takenAt?: number;
+  gps?: { lat: number; lon: number };
 }
 
 export interface CropRect {
@@ -97,7 +100,12 @@ export interface AssetItem {
   csvRows?: string[][];
   pdfPages?: { title: string; body: string }[];
   ebookChapter?: { bookTitle: string; chapter: string; paragraphs: string[] };
-  webMeta?: { domain: string; title: string; excerpt: string };
+  webMeta?: { domain: string; title: string; excerpt: string; font?: string };
+  storageMode?: 'copy' | 'linked' | 'missing';
+  modifiedAt?: number;
+  wordCount?: number;
+  fontInstalled?: boolean;
+  author?: string;
   customFields: Record<string, string>;
 }
 
@@ -179,12 +187,33 @@ export interface AiConnection {
   permission: AiPermissionMode;
 }
 
+export interface ExtensionShortcutMap {
+  collectPage: string;
+  captureBlock: string;
+  captureFullPage: string;
+  saveWebsite: string;
+}
+
 export interface LocalApiConfig {
   enabled: boolean;
   port: number;
   token: string;
   extensionDragBox: boolean;
   extensionDefaultFolderId: string | null;
+  extensionDefaultTags?: string;
+  extensionAltFolderPicker?: boolean;
+  extensionSocialButtons?: boolean;
+  extensionConnected?: boolean;
+  extensionShortcuts?: ExtensionShortcutMap;
+}
+
+export interface AiSearchSettings {
+  enabled: boolean;
+  modelReady: boolean;
+  modelSizeGb: number;
+  languages: ('en' | 'fr' | 'zh')[];
+  visualSimilarityEngine: 'hybrid' | 'color-only';
+  dontAskUntil?: number | null;
 }
 
 export interface PluginItem {
@@ -214,6 +243,7 @@ export interface AiPlan {
   smartFolderName?: string;
   smartFolderQuery?: string;
   targetIds: string[];
+  skippedIds?: string[];
   status: 'pending' | 'approved' | 'rejected' | 'undone';
   createdAt: number;
   snapshotBefore?: Record<string, { tags: string[]; rating: number }>;
