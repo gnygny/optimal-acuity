@@ -574,7 +574,7 @@ impl SootyApp {
             SortMode::Rating => {
                 items.sort_by(|a, b| b.rating.cmp(&a.rating).then(a.name.cmp(b.name)));
             }
-            SortMode::Size => items.sort_by(|a, b| b.size_kb.cmp(&a.size_kb)),
+            SortMode::Size => items.sort_by_key(|a| std::cmp::Reverse(a.size_kb)),
             SortMode::Name => items.sort_by(|a, b| a.name.cmp(b.name)),
         }
         items
