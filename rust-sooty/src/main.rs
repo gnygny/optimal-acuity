@@ -120,8 +120,8 @@ impl AssetSource for EmbeddedAssets {
 }
 
 fn run_vault_self_test() -> Result<String, String> {
-    let salt = crypto::random_bytes::<16>();
-    let master = crypto::MasterKey::derive_from_passphrase("sooty-native-self-test", &salt)
+    let salt = [0x42u8; 32];
+    let master = crypto::MasterKey::derive_argon2id("sooty-native-self-test", &salt)
         .map_err(|e| e.to_string())?;
     let x25519_ss = [0x11u8; 32];
     let mlkem_ss = [0x22u8; 32];
@@ -131,7 +131,11 @@ fn run_vault_self_test() -> Result<String, String> {
     if opened != b"sooty-vault-ok" {
         return Err("AEAD round-trip payload mismatch".to_string());
     }
-    let db = vault_db::VaultDb::open_in_memory(&master)
+    let mut key_hex = String::with_capacity(64);
+    for byte in master.as_bytes() {
+        let _ = std::fmt::Write::write_fmt(&mut key_hex, format_args!("{byte:02x}"));
+    }
+    let db = vault_db::VaultDb::open_encrypted(":memory:", &key_hex)
         .map_err(|e| format!("SQLCipher open failed: {e}"))?;
     let rec1 = vault_db::AssetRecord {
         id: "dup-1".to_string(),
