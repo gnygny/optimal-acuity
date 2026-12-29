@@ -491,7 +491,11 @@ pub fn contrast_fg(bg_hex: u32) -> u32 {
     let lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
     let contrast_white = 1.05 / (lum + 0.05);
     let contrast_dark = (lum + 0.05) / 0.0555;
-    if contrast_white >= contrast_dark { 0xFFFFFF } else { 0x0F1012 }
+    if contrast_white >= contrast_dark {
+        0xFFFFFF
+    } else {
+        0x0F1012
+    }
 }
 
 pub fn rgb_distance(a: u32, b: u32) -> u32 {

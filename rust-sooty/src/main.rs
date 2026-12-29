@@ -345,8 +345,8 @@ impl SootyApp {
             return;
         }
         let executor = cx.background_executor().clone();
-        self.media_task = Some(cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+        self.media_task = Some(
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 loop {
                     executor.timer(Duration::from_millis(85)).await;
                     let keep = this
@@ -356,8 +356,8 @@ impl SootyApp {
                         break;
                     }
                 }
-            },
-        ));
+            }),
+        );
     }
 
     fn tick_media(&mut self, cx: &mut Context<Self>) -> bool {
@@ -486,7 +486,11 @@ impl SootyApp {
                 .iter()
                 .filter(|a| !a.trashed && a.folder_idx.is_none())
                 .count(),
-            ScopeFilter::Recent => self.assets.iter().filter(|a| !a.trashed && a.recent).count(),
+            ScopeFilter::Recent => self
+                .assets
+                .iter()
+                .filter(|a| !a.trashed && a.recent)
+                .count(),
             ScopeFilter::Duplicates => self.duplicate_count(),
             ScopeFilter::Trash => self.assets.iter().filter(|a| a.trashed).count(),
             ScopeFilter::Folder(idx) => self
@@ -547,8 +551,7 @@ impl SootyApp {
                     .iter()
                     .filter(|a| !a.trashed && a.id != target.id)
                     .filter(|a| {
-                        a.kind == target.kind
-                            || a.tags.iter().any(|t| target.tags.contains(t))
+                        a.kind == target.kind || a.tags.iter().any(|t| target.tags.contains(t))
                     })
                     .cloned()
                     .collect(),
@@ -1145,11 +1148,12 @@ impl SootyApp {
                 .border_color(rgb(if active { p.accent } else { p.border }))
                 .bg(rgb(if active { p.selected_bg } else { p.card_bg }))
                 .cursor_pointer()
-                .child(svg().path(icon_path).size(px(14.0)).text_color(rgb(if active {
-                    p.accent
-                } else {
-                    p.fg
-                })))
+                .child(
+                    svg()
+                        .path(icon_path)
+                        .size(px(14.0))
+                        .text_color(rgb(if active { p.accent } else { p.fg })),
+                )
         };
 
         div()
@@ -1293,13 +1297,7 @@ impl SootyApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(
-                                div()
-                                    .w(px(11.0))
-                                    .h(px(11.0))
-                                    .rounded_xl()
-                                    .bg(rgb(p.accent)),
-                            )
+                            .child(div().w(px(11.0)).h(px(11.0)).rounded_xl().bg(rgb(p.accent)))
                             .child(if fr { "Thèmes" } else { "Themes" }),
                     )
                     .child(
@@ -1556,7 +1554,11 @@ impl SootyApp {
             let mode_scale = match self.spectrum_mode {
                 SpectrumMode::Hybrid => 1.0,
                 SpectrumMode::Fft => {
-                    if i < 18 { 1.12 } else { 0.85 }
+                    if i < 18 {
+                        1.12
+                    } else {
+                        0.85
+                    }
                 }
                 SpectrumMode::Waveform => 0.45 + ((i as f32 * 0.42).sin().abs() * 0.65),
             };
@@ -1775,12 +1777,7 @@ impl SootyApp {
                     .overflow_hidden()
                     .bg(rgb(p.surface_alt))
                     .p(px(crop_inset))
-                    .child(
-                        img(path)
-                            .w_full()
-                            .h_full()
-                            .object_fit(ObjectFit::Cover),
-                    )
+                    .child(img(path).w_full().h_full().object_fit(ObjectFit::Cover))
                     .into_any_element()
             }
             AssetKind::Video => {
@@ -1797,16 +1794,12 @@ impl SootyApp {
                 let mut bar_segs = div().flex().w_full().h(px(4.0)).gap(px(1.0));
                 let filled = ((phase * 20.0).round() as usize).clamp(0, 20);
                 for s_idx in 0..20 {
-                    bar_segs = bar_segs.child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .bg(rgba(if s_idx < filled {
-                                0xFFFFFFFF
-                            } else {
-                                0xFFFFFF44
-                            })),
-                    );
+                    bar_segs =
+                        bar_segs.child(div().flex_1().h_full().bg(rgba(if s_idx < filled {
+                            0xFFFFFFFF
+                        } else {
+                            0xFFFFFF44
+                        })));
                 }
                 div()
                     .relative()
@@ -2202,9 +2195,7 @@ impl SootyApp {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(eb_muted))
-                                    .child(
-                                        "Hokusai was about seventy when he began the series.",
-                                    ),
+                                    .child("Hokusai was about seventy when he began the series."),
                             ),
                     )
                     .child(
@@ -2245,9 +2236,7 @@ impl SootyApp {
                             div()
                                 .text_size(px(10.0))
                                 .text_color(rgb(p.muted))
-                                .child(
-                                    "Identités typographiques, catalogues de musée et objets.",
-                                ),
+                                .child("Identités typographiques, catalogues de musée et objets."),
                         ),
                 )
                 .child(
@@ -2266,7 +2255,12 @@ impl SootyApp {
         if !show_strip {
             return preview;
         }
-        let total_cov: f32 = asset.palette.iter().map(|(_, c)| *c as f32).sum::<f32>().max(1.0);
+        let total_cov: f32 = asset
+            .palette
+            .iter()
+            .map(|(_, c)| *c as f32)
+            .sum::<f32>()
+            .max(1.0);
         let mut strip = div()
             .absolute()
             .bottom_0()
@@ -2432,12 +2426,11 @@ impl SootyApp {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(p.muted))
-                            .child(if fr { "Couverture" } else { "Coverage" }),
-                    )
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(if fr {
+                        "Couverture"
+                    } else {
+                        "Coverage"
+                    }))
                     .child(cov_row),
             )
             .into_any_element()
@@ -2507,25 +2500,24 @@ impl SootyApp {
             );
         }
 
-        let toggle_chip =
-            |id: &'static str, lbl: &'static str, on: bool, p: &Palette| {
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(if on { p.accent } else { p.border }))
-                    .bg(rgb(if on { p.selected_bg } else { p.surface_alt }))
-                    .text_xs()
-                    .text_color(rgb(if on { p.accent } else { p.fg }))
-                    .cursor_pointer()
-                    .child(if on { "✓" } else { "○" })
-                    .child(lbl)
-            };
+        let toggle_chip = |id: &'static str, lbl: &'static str, on: bool, p: &Palette| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if on { p.accent } else { p.border }))
+                .bg(rgb(if on { p.selected_bg } else { p.surface_alt }))
+                .text_xs()
+                .text_color(rgb(if on { p.accent } else { p.fg }))
+                .cursor_pointer()
+                .child(if on { "✓" } else { "○" })
+                .child(lbl)
+        };
 
         div()
             .flex()
@@ -2592,14 +2584,12 @@ impl SootyApp {
                             cx.notify();
                         })),
                     )
-                    .child(
-                        toggle_chip("opt-tags", "Tags", self.show_tags, p).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.show_tags = !this.show_tags;
-                                cx.notify();
-                            },
-                        )),
-                    )
+                    .child(toggle_chip("opt-tags", "Tags", self.show_tags, p).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.show_tags = !this.show_tags;
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         toggle_chip(
                             "opt-pal",
@@ -2639,9 +2629,12 @@ impl SootyApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(svg().path("icons/eye.svg").size(px(12.0)).text_color(rgb(
-                                if showcase { p.accent_fg } else { p.fg },
-                            )))
+                            .child(
+                                svg()
+                                    .path("icons/eye.svg")
+                                    .size(px(12.0))
+                                    .text_color(rgb(if showcase { p.accent_fg } else { p.fg })),
+                            )
                             .child(if showcase {
                                 if fr { "Légendes" } else { "Captions" }
                             } else if fr {
@@ -2670,7 +2663,12 @@ impl SootyApp {
         let has_footer = !is_contact
             && (self.show_captions || self.show_meta || (self.show_tags && !asset.tags.is_empty()));
 
-        let mut footer = div().flex().flex_col().gap(px(3.0)).px(px(10.0)).py(px(8.0));
+        let mut footer = div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .px(px(10.0))
+            .py(px(8.0));
         if self.show_captions {
             footer = footer.child(
                 div()
@@ -2917,7 +2915,12 @@ impl SootyApp {
             let aid = asset.id.clone();
             let row_id = SharedString::from(format!("row-{}", asset.id));
 
-            let mut pal_bar = div().flex().w(px(68.0)).h(px(7.0)).rounded_md().overflow_hidden();
+            let mut pal_bar = div()
+                .flex()
+                .w(px(68.0))
+                .h(px(7.0))
+                .rounded_md()
+                .overflow_hidden();
             if asset.kind.supports_palette() && !asset.palette.is_empty() {
                 for (hex, _cov) in asset.palette.iter().take(4) {
                     pal_bar = pal_bar.child(div().flex_1().h_full().bg(rgb(*hex)));
@@ -3169,21 +3172,18 @@ impl SootyApp {
             }
             bar = bar
                 .child(
-                    btn(
-                        "batch-trash",
-                        if fr { "Corbeille" } else { "Trash" },
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.push_undo();
-                        for a in &mut this.assets {
-                            if this.selected_ids.contains(&a.id) {
-                                a.trashed = true;
+                    btn("batch-trash", if fr { "Corbeille" } else { "Trash" }, false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.push_undo();
+                            for a in &mut this.assets {
+                                if this.selected_ids.contains(&a.id) {
+                                    a.trashed = true;
+                                }
                             }
-                        }
-                        this.selected_ids.clear();
-                        cx.notify();
-                    })),
+                            this.selected_ids.clear();
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn("batch-clear", "×", false).on_click(cx.listener(|this, _, _, cx| {
@@ -3196,8 +3196,8 @@ impl SootyApp {
 
         if can_undo {
             bar = bar.child(
-                btn("batch-undo", if fr { "Annuler" } else { "Undo" }, true).on_click(
-                    cx.listener(|this, _, _, cx| {
+                btn("batch-undo", if fr { "Annuler" } else { "Undo" }, true).on_click(cx.listener(
+                    |this, _, _, cx| {
                         if let Some(prev) = this.undo_snapshot.take() {
                             this.assets = prev;
                         }
@@ -3207,8 +3207,8 @@ impl SootyApp {
                             "Action undone."
                         });
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             );
         }
 
@@ -3329,21 +3329,16 @@ impl SootyApp {
                         cx.notify();
                     }))
                     .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(34.0))
-                            .bg(rgb(bg))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(5.0))
-                                    .left(px(6.0))
-                                    .w(px(26.0))
-                                    .h(px(7.0))
-                                    .rounded_xl()
-                                    .bg(rgb(acc)),
-                            ),
+                        div().relative().w_full().h(px(34.0)).bg(rgb(bg)).child(
+                            div()
+                                .absolute()
+                                .bottom(px(5.0))
+                                .left(px(6.0))
+                                .w(px(26.0))
+                                .h(px(7.0))
+                                .rounded_xl()
+                                .bg(rgb(acc)),
+                        ),
                     )
                     .child(
                         div()
@@ -3582,7 +3577,12 @@ impl SootyApp {
             AssetKind::Audio => {
                 let speed_lbl = format!("{:.2}×", self.audio_speed);
                 let vol_pct = (self.audio_volume * 100.0).round() as u32;
-                let mut scrub = div().flex().w_full().h(px(12.0)).items_center().gap(px(2.0));
+                let mut scrub = div()
+                    .flex()
+                    .w_full()
+                    .h(px(12.0))
+                    .items_center()
+                    .gap(px(2.0));
                 let dur = asset.duration_sec.unwrap_or(29.0);
                 let cur_seg = ((self.audio_time_sec / dur) * 20.0).floor() as usize;
                 for s_idx in 0..20 {
@@ -3629,11 +3629,9 @@ impl SootyApp {
                                     this.audio_loop = !this.audio_loop;
                                     cx.notify();
                                 }))
-                                .child(
-                                    svg().path("icons/repeat.svg").size(px(12.0)).text_color(rgb(
-                                        if self.audio_loop { p.accent } else { p.muted },
-                                    )),
-                                ),
+                                .child(svg().path("icons/repeat.svg").size(px(12.0)).text_color(
+                                    rgb(if self.audio_loop { p.accent } else { p.muted }),
+                                )),
                         )
                         .child(
                             div()
@@ -3698,8 +3696,7 @@ impl SootyApp {
                                         .text_xs()
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.audio_volume =
-                                                (this.audio_volume - 0.15).max(0.0);
+                                            this.audio_volume = (this.audio_volume - 0.15).max(0.0);
                                             this.sync_audio_volume();
                                             cx.notify();
                                         }))
@@ -3722,8 +3719,7 @@ impl SootyApp {
                                         .text_xs()
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.audio_volume =
-                                                (this.audio_volume + 0.15).min(1.0);
+                                            this.audio_volume = (this.audio_volume + 0.15).min(1.0);
                                             this.audio_muted = false;
                                             this.sync_audio_volume();
                                             cx.notify();
@@ -3736,7 +3732,12 @@ impl SootyApp {
             AssetKind::Video => {
                 let dur = asset.duration_sec.unwrap_or(42.0);
                 let cur_seg = ((self.video_time_sec / dur) * 20.0).floor() as usize;
-                let mut scrub = div().flex().w_full().h(px(12.0)).items_center().gap(px(2.0));
+                let mut scrub = div()
+                    .flex()
+                    .w_full()
+                    .h(px(12.0))
+                    .items_center()
+                    .gap(px(2.0));
                 for s_idx in 0..20 {
                     let frac = s_idx as f32 / 20.0;
                     scrub = scrub.child(
@@ -3805,11 +3806,9 @@ impl SootyApp {
                                     this.video_loop = !this.video_loop;
                                     cx.notify();
                                 }))
-                                .child(
-                                    svg().path("icons/repeat.svg").size(px(12.0)).text_color(rgb(
-                                        if self.video_loop { p.accent } else { p.muted },
-                                    )),
-                                ),
+                                .child(svg().path("icons/repeat.svg").size(px(12.0)).text_color(
+                                    rgb(if self.video_loop { p.accent } else { p.muted }),
+                                )),
                         )
                         .child(
                             div()
@@ -3940,12 +3939,7 @@ impl SootyApp {
                         1 => 0x16A34A88,
                         _ => 0x2563EB88,
                     };
-                    hist = hist.child(
-                        div()
-                            .flex_1()
-                            .h(px((*amp * 28.0).max(4.0)))
-                            .bg(rgba(col)),
-                    );
+                    hist = hist.child(div().flex_1().h(px((*amp * 28.0).max(4.0))).bg(rgba(col)));
                 }
                 panel = panel.child(hist);
             }
@@ -3987,7 +3981,11 @@ impl SootyApp {
                         .py(px(4.0))
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(if self.model3d_spin { p.accent } else { p.border }))
+                        .border_color(rgb(if self.model3d_spin {
+                            p.accent
+                        } else {
+                            p.border
+                        }))
                         .text_xs()
                         .text_color(rgb(if self.model3d_spin { p.accent } else { p.fg }))
                         .cursor_pointer()
@@ -4147,11 +4145,13 @@ impl SootyApp {
                                         .h(px(16.0))
                                         .rounded_xl()
                                         .border_1()
-                                        .border_color(rgb(if self.ebook_theme == EbookTheme::Paper {
-                                            p.accent
-                                        } else {
-                                            p.border
-                                        }))
+                                        .border_color(rgb(
+                                            if self.ebook_theme == EbookTheme::Paper {
+                                                p.accent
+                                            } else {
+                                                p.border
+                                            },
+                                        ))
                                         .bg(rgb(0xF4F1EA))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4166,11 +4166,13 @@ impl SootyApp {
                                         .h(px(16.0))
                                         .rounded_xl()
                                         .border_1()
-                                        .border_color(rgb(if self.ebook_theme == EbookTheme::Sepia {
-                                            p.accent
-                                        } else {
-                                            p.border
-                                        }))
+                                        .border_color(rgb(
+                                            if self.ebook_theme == EbookTheme::Sepia {
+                                                p.accent
+                                            } else {
+                                                p.border
+                                            },
+                                        ))
                                         .bg(rgb(0xF2E7CF))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4216,7 +4218,11 @@ impl SootyApp {
                             p.border
                         }))
                         .text_xs()
-                        .text_color(rgb(if self.pdf_highlight { p.accent } else { p.muted }))
+                        .text_color(rgb(if self.pdf_highlight {
+                            p.accent
+                        } else {
+                            p.muted
+                        }))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pdf_highlight = !this.pdf_highlight;
@@ -4270,7 +4276,13 @@ impl SootyApp {
         let folder_name = asset
             .folder_idx
             .and_then(|i| self.folders.get(i))
-            .map(|f| if fr { f.name_fr.clone() } else { f.name_en.clone() })
+            .map(|f| {
+                if fr {
+                    f.name_fr.clone()
+                } else {
+                    f.name_en.clone()
+                }
+            })
             .unwrap_or_else(|| if fr { "Non trié" } else { "Unsorted" }.to_string());
 
         panel = panel.child(
@@ -4618,8 +4630,12 @@ impl SootyApp {
                 }),
         );
 
-        let installed: Vec<PluginItem> =
-            self.plugins.iter().filter(|pl| pl.installed).cloned().collect();
+        let installed: Vec<PluginItem> = self
+            .plugins
+            .iter()
+            .filter(|pl| pl.installed)
+            .cloned()
+            .collect();
         if !installed.is_empty() {
             let mut pl_col = div().flex().flex_col().gap(px(4.0));
             for (i, pl) in installed.iter().enumerate() {
@@ -4910,7 +4926,11 @@ impl SootyApp {
                                     .text_color(rgb(p.fg))
                                     .child(format!(
                                         "{} ({})",
-                                        if fr { "Renommer par lot" } else { "Batch rename" },
+                                        if fr {
+                                            "Renommer par lot"
+                                        } else {
+                                            "Batch rename"
+                                        },
                                         self.selected_ids.len()
                                     )),
                             )
@@ -5126,14 +5146,22 @@ impl SootyApp {
                             this.modal = ModalKind::None;
                             cx.notify();
                         }))
-                        .child(if fr { "Archiver le signet" } else { "Archive bookmark" }),
+                        .child(if fr {
+                            "Archiver le signet"
+                        } else {
+                            "Archive bookmark"
+                        }),
                 )
                 .into_any_element(),
             ModalKind::Shortcuts => {
                 let rows: &[(&str, &str, &str)] = &[
                     ("Ctrl+K", "Ouvrir le Mur rapide", "Open Quick Wall"),
                     ("Ctrl+F", "Focus recherche", "Focus search bar"),
-                    ("Space", "Lire / Pause audio ou vidéo", "Play / Pause audio or video"),
+                    (
+                        "Space",
+                        "Lire / Pause audio ou vidéo",
+                        "Play / Pause audio or video",
+                    ),
                     ("?", "Afficher les raccourcis", "Show shortcuts"),
                     ("Esc", "Fermer panneau / modale", "Close panel / modal"),
                 ];
@@ -5155,11 +5183,11 @@ impl SootyApp {
                                     .text_color(rgb(p.accent))
                                     .child(*k),
                             )
-                            .child(
-                                div()
-                                    .text_color(rgb(p.fg))
-                                    .child(if fr { *fr_l } else { *en_l }),
-                            ),
+                            .child(div().text_color(rgb(p.fg)).child(if fr {
+                                *fr_l
+                            } else {
+                                *en_l
+                            })),
                     );
                 }
                 div()
@@ -5593,13 +5621,11 @@ impl SootyApp {
                                             p.border
                                         },
                                     ))
-                                    .bg(rgb(
-                                        if self.select_mode || !self.selected_ids.is_empty() {
-                                            p.selected_bg
-                                        } else {
-                                            p.card_bg
-                                        },
-                                    ))
+                                    .bg(rgb(if self.select_mode || !self.selected_ids.is_empty() {
+                                        p.selected_bg
+                                    } else {
+                                        p.card_bg
+                                    }))
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(
@@ -5672,13 +5698,15 @@ impl SootyApp {
                                     }))
                                     .child(
                                         svg().path("icons/palette.svg").size(px(12.0)).text_color(
-                                            rgb(if self.show_color_bar
-                                                || self.color_filter_hex.is_some()
-                                            {
-                                                p.accent
-                                            } else {
-                                                p.muted
-                                            }),
+                                            rgb(
+                                                if self.show_color_bar
+                                                    || self.color_filter_hex.is_some()
+                                                {
+                                                    p.accent
+                                                } else {
+                                                    p.muted
+                                                },
+                                            ),
                                         ),
                                     )
                                     .child(match self.color_filter_hex {
@@ -5835,7 +5863,11 @@ impl SootyApp {
         };
         let kpis = [
             (
-                if fr { "Fichiers actifs" } else { "Active files" },
+                if fr {
+                    "Fichiers actifs"
+                } else {
+                    "Active files"
+                },
                 active.len().to_string(),
             ),
             (
@@ -5921,7 +5953,13 @@ impl SootyApp {
                             .text_color(rgb(p.muted))
                             .child(k.label()),
                     )
-                    .child(div().h(px(14.0)).w(px(bar_w)).rounded_md().bg(rgb(p.accent)))
+                    .child(
+                        div()
+                            .h(px(14.0))
+                            .w(px(bar_w))
+                            .rounded_md()
+                            .bg(rgb(p.accent)),
+                    )
                     .child(div().text_xs().text_color(rgb(p.fg)).child(cnt.to_string())),
             );
         }
@@ -6191,20 +6229,14 @@ impl SootyApp {
                                             .text_color(rgb(p.fg))
                                             .child(format!("{pname} · v{}", pl.version)),
                                     )
+                                    .child(div().text_xs().text_color(rgb(p.muted)).child(desc))
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(p.muted))
-                                            .child(desc),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .text_color(rgb(p.muted))
-                                            .child(format!(
+                                        div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                                            format!(
                                                 "assigned-only · no network · {} MB cap",
                                                 pl.memory_mb
-                                            )),
+                                            ),
+                                        ),
                                     ),
                             )
                             .child(
@@ -6235,78 +6267,80 @@ impl SootyApp {
                 }
                 col.into_any_element()
             }
-            SettingsTab::Vault => div()
-                .flex()
-                .flex_col()
-                .p(px(18.0))
-                .gap(px(10.0))
-                .rounded_xl()
-                .border_1()
-                .border_color(rgb(p.border))
-                .bg(rgb(p.card_bg))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.fg))
-                        .child(if fr {
-                            "Coffre chiffré zéro-connaissance"
-                        } else {
-                            "Zero-Knowledge Encrypted Vault"
-                        }),
-                )
-                .child(div().text_xs().text_color(rgb(p.muted)).child(
-                    "Argon2id · Hybrid X25519 + ML-KEM-1024 · AES-256-GCM · SQLCipher WAL",
-                ))
-                .child(
-                    div()
-                        .id("run-vault-test")
-                        .w(px(230.0))
-                        .flex()
-                        .justify_center()
-                        .px(px(14.0))
-                        .py(px(8.0))
-                        .rounded_lg()
-                        .bg(rgb(p.accent))
-                        .text_color(rgb(p.accent_fg))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            match run_vault_self_test() {
-                                Ok(msg) => {
-                                    this.vault_status = Some(msg);
-                                    this.vault_error = None;
+            SettingsTab::Vault => {
+                div()
+                    .flex()
+                    .flex_col()
+                    .p(px(18.0))
+                    .gap(px(10.0))
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.card_bg))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.fg))
+                            .child(if fr {
+                                "Coffre chiffré zéro-connaissance"
+                            } else {
+                                "Zero-Knowledge Encrypted Vault"
+                            }),
+                    )
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(
+                        "Argon2id · Hybrid X25519 + ML-KEM-1024 · AES-256-GCM · SQLCipher WAL",
+                    ))
+                    .child(
+                        div()
+                            .id("run-vault-test")
+                            .w(px(230.0))
+                            .flex()
+                            .justify_center()
+                            .px(px(14.0))
+                            .py(px(8.0))
+                            .rounded_lg()
+                            .bg(rgb(p.accent))
+                            .text_color(rgb(p.accent_fg))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                match run_vault_self_test() {
+                                    Ok(msg) => {
+                                        this.vault_status = Some(msg);
+                                        this.vault_error = None;
+                                    }
+                                    Err(err) => {
+                                        this.vault_status = None;
+                                        this.vault_error = Some(err);
+                                    }
                                 }
-                                Err(err) => {
-                                    this.vault_status = None;
-                                    this.vault_error = Some(err);
-                                }
-                            }
-                            cx.notify();
-                        }))
-                        .child(if fr {
-                            "Lancer l’auto-test du coffre"
-                        } else {
-                            "Run Vault Self-Test"
-                        }),
-                )
-                .child(if let Some(msg) = &self.vault_status {
-                    div()
-                        .text_xs()
-                        .text_color(rgb(p.accent))
-                        .child(msg.clone())
-                        .into_any_element()
-                } else if let Some(err) = &self.vault_error {
-                    div()
-                        .text_xs()
-                        .text_color(rgb(p.warn))
-                        .child(err.clone())
-                        .into_any_element()
-                } else {
-                    div().into_any_element()
-                })
-                .into_any_element(),
+                                cx.notify();
+                            }))
+                            .child(if fr {
+                                "Lancer l’auto-test du coffre"
+                            } else {
+                                "Run Vault Self-Test"
+                            }),
+                    )
+                    .child(if let Some(msg) = &self.vault_status {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.accent))
+                            .child(msg.clone())
+                            .into_any_element()
+                    } else if let Some(err) = &self.vault_error {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.warn))
+                            .child(err.clone())
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .into_any_element()
+            }
             SettingsTab::Build => div()
                 .flex()
                 .flex_col()

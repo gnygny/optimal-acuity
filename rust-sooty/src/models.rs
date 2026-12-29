@@ -370,7 +370,11 @@ pub const SEARCH_SYNTAX_EXAMPLES: &[(&str, &str, &str)] = &[
         "Inclure / exclure tags",
         "Include / exclude tags",
     ),
-    ("type:raw OR ext:cr3", "Fichiers RAW / CR3", "RAW / CR3 files"),
+    (
+        "type:raw OR ext:cr3",
+        "Fichiers RAW / CR3",
+        "RAW / CR3 files",
+    ),
     ("size:<5mb", "Moins de 5 Mo", "Smaller than 5 MB"),
     ("bpm:>110", "Audio > 110 BPM", "Audio > 110 BPM"),
     ("ocr:contour", "Texte indexé OCR", "Indexed OCR text"),
@@ -1338,7 +1342,11 @@ pub fn build_media_specs(
         }
         if let Some(sr) = asset.sample_rate {
             rows.push((
-                if fr { "Échantillonnage" } else { "Sample rate" },
+                if fr {
+                    "Échantillonnage"
+                } else {
+                    "Sample rate"
+                },
                 sr.to_string(),
             ));
         }
@@ -1398,7 +1406,10 @@ pub fn build_media_specs(
             rows.push((if fr { "Débit estimé" } else { "Est. bitrate" }, br));
         }
         if let Some(ch) = asset.channels {
-            rows.push((if fr { "Piste audio" } else { "Audio track" }, ch.to_string()));
+            rows.push((
+                if fr { "Piste audio" } else { "Audio track" },
+                ch.to_string(),
+            ));
         }
     }
     if let Some(faces) = asset.faces_count {
@@ -1409,7 +1420,11 @@ pub fn build_media_specs(
     }
     if asset.original_name != asset.name {
         rows.push((
-            if fr { "Nom d’origine" } else { "Original name" },
+            if fr {
+                "Nom d’origine"
+            } else {
+                "Original name"
+            },
             asset.original_name.clone(),
         ));
     }

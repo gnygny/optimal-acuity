@@ -38,7 +38,9 @@ pub fn build_ambient_wav(bpm: u16, volume: f32) -> Vec<u8> {
     for i in 0..num_samples {
         let t = i as f32 / SAMPLE_RATE as f32;
         // Deterministic LCG white noise filtered into soft rain hiss
-        rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        rng_state = rng_state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
         let white = ((rng_state >> 8) as f32 / 8_388_608.0) - 1.0;
         lp_state = (lp_state + 0.06 * white) / 1.06;
         let rain = lp_state * 0.55;
