@@ -51,9 +51,18 @@ export interface AssetExif {
   focalLength?: string;
 }
 
+export interface CropRect {
+  x: number; // 0..100 percent
+  y: number; // 0..100 percent
+  w: number; // 1..100 percent
+  h: number; // 1..100 percent
+  aspect?: 'free' | '1:1' | '4:3' | '16:9';
+}
+
 export interface AssetItem {
   id: string;
   name: string;
+  originalName?: string;
   ext: string;
   kind: AssetKind;
   sizeBytes: number;
@@ -65,6 +74,9 @@ export interface AssetItem {
   rating: number; // 0..5
   tags: string[];
   folderId: string | null; // null => Unsorted
+  stackId?: string | null;
+  isStackCover?: boolean;
+  crop?: CropRect | null;
   trashed: boolean;
   createdAt: number;
   lastUsedAt: number;
@@ -92,12 +104,87 @@ export interface AssetItem {
 export interface FolderItem {
   id: string;
   name: string;
+  color?: string;
+  pinned?: boolean;
 }
 
 export interface SmartFolderItem {
   id: string;
   name: string;
   query: string;
+}
+
+export interface TagGroup {
+  id: string;
+  name: string;
+  color: string;
+  tags: string[];
+}
+
+export type CanvasNodeType = 'asset' | 'note' | 'color';
+
+export interface CanvasNode {
+  id: string;
+  type: CanvasNodeType;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  assetId?: string;
+  text?: string;
+  color?: string;
+  locked?: boolean;
+  note?: string;
+}
+
+export interface CanvasStroke {
+  id: string;
+  kind: 'brush' | 'arrow';
+  color: string;
+  width: number;
+  points: { x: number; y: number }[];
+}
+
+export interface CanvasBoard {
+  id: string;
+  name: string;
+  nodes: CanvasNode[];
+  strokes: CanvasStroke[];
+  updatedAt: number;
+}
+
+export interface HistoryAssetState {
+  name: string;
+  tags: string[];
+  folderId: string | null;
+  rating: number;
+  notes: string;
+}
+
+export interface HistorySnapshot {
+  id: string;
+  label: string;
+  createdAt: number;
+  itemCount: number;
+  assetsState: Record<string, HistoryAssetState>;
+}
+
+export type AiPermissionMode = 'view-only' | 'ask' | 'dont-ask';
+
+export interface AiConnection {
+  id: string;
+  name: string;
+  kind: 'claude-desktop' | 'cursor' | 'chatgpt' | 'claude-code' | 'other';
+  enabled: boolean;
+  permission: AiPermissionMode;
+}
+
+export interface LocalApiConfig {
+  enabled: boolean;
+  port: number;
+  token: string;
+  extensionDragBox: boolean;
+  extensionDefaultFolderId: string | null;
 }
 
 export interface PluginItem {
@@ -146,9 +233,15 @@ export interface EncryptedVaultEnvelope {
   updatedAt: number;
 }
 
-export type ActiveNavSection = 'library' | 'settings';
+export type ActiveNavSection = 'library' | 'canvas' | 'stats' | 'settings';
 
-export type SettingsTab = 'general' | 'ai' | 'plugins' | 'security' | 'architecture';
+export type SettingsTab =
+  | 'general'
+  | 'connections'
+  | 'ai'
+  | 'plugins'
+  | 'security'
+  | 'architecture';
 
 export type LibraryFilterScope =
   | { type: 'all' }

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Crop,
   ExternalLink,
   History,
   Pin,
@@ -261,6 +262,9 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
   const [modelMode, setModelMode] = useState<'material' | 'clay' | 'normals'>('material');
   const [ebookSize, setEbookSize] = useState(16);
   const [ebookSerif, setEbookSerif] = useState(true);
+  const [ebookTheme, setEbookTheme] = useState<'paper' | 'sepia' | 'obsidian'>('paper');
+  const [ebookQuery, setEbookQuery] = useState('');
+  const [showCrop, setShowCrop] = useState(false);
   const [pdfQuery, setPdfQuery] = useState('contour');
   const [isEditingMd, setIsEditingMd] = useState(false);
   const [mdDraft, setMdDraft] = useState(asset.markdownContent ?? '');
@@ -365,6 +369,17 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                 </span>
               </>
             )}
+            {asset.originalName && asset.originalName !== asset.name && (
+              <button
+                type="button"
+                onClick={() => onUpdate(asset.id, { name: asset.originalName! })}
+                className="ml-1 inline-flex items-center gap-0.5 text-[11px] font-medium text-accent hover:underline"
+                title={asset.originalName}
+              >
+                <RotateCcw className="h-3 w-3" />
+                Orig.
+              </button>
+            )}
           </div>
         </div>
         <button
@@ -392,7 +407,17 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                 src={asset.previewUrl}
                 alt={asset.name}
                 referrerPolicy="no-referrer"
-                className="max-h-64 w-full object-contain"
+                style={
+                  asset.crop
+                    ? {
+                        clipPath: `inset(${asset.crop.y}% ${Math.max(
+                          0,
+                          100 - asset.crop.x - asset.crop.w
+                        )}% ${Math.max(0, 100 - asset.crop.y - asset.crop.h)}% ${asset.crop.x}%)`,
+                      }
+                    : undefined
+                }
+                className="max-h-64 w-full object-contain transition-all"
               />
               {asset.annotations.map((ann) => (
                 <div
@@ -405,21 +430,98 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                 </div>
               ))}
             </div>
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={() => setPinMode((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
-                  pinMode
-                    ? 'bg-accent text-accent-fg'
-                    : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <Pin className="h-3.5 w-3.5" />
-                {pinMode ? t.regionHint : 'Annoter une zone'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPinMode((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                    pinMode
+                      ? 'bg-accent text-accent-fg'
+                      : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Pin className="h-3.5 w-3.5" />
+                  {pinMode ? t.regionHint : 'Annoter'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="inspector-crop-toggle"
+                  onClick={() => setShowCrop((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                    showCrop || asset.crop
+                      ? 'bg-accent/15 text-accent'
+                      : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Crop className="h-3.5 w-3.5" />
+                  {asset.crop ? 'Recadré' : 'Recadrer'}
+                </button>
+              </div>
               <span className="text-zinc-400 tabular-nums">{asset.annotations.length} note(s)</span>
             </div>
+            {showCrop && (
+              <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex gap-1">
+                    {(
+                      [
+                        { id: 'free', label: 'Libre', crop: { x: 8, y: 8, w: 84, h: 84, aspect: 'free' } },
+                        { id: '1:1', label: '1:1', crop: { x: 15, y: 10, w: 70, h: 80, aspect: '1:1' } },
+                        { id: '4:3', label: '4:3', crop: { x: 10, y: 12, w: 80, h: 76, aspect: '4:3' } },
+                        { id: '16:9', label: '16:9', crop: { x: 5, y: 20, w: 90, h: 60, aspect: '16:9' } },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onUpdate(asset.id, { crop: preset.crop })}
+                        className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                          asset.crop?.aspect === preset.id
+                            ? 'border-accent bg-accent text-accent-fg'
+                            : 'border-zinc-300 dark:border-zinc-700'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  {asset.crop && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdate(asset.id, { crop: null })}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Restaurer
+                    </button>
+                  )}
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-zinc-500">
+                  <span className="w-16">Marge</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={30}
+                    value={asset.crop?.x ?? 0}
+                    onChange={(e) => {
+                      const m = Number(e.target.value);
+                      onUpdate(asset.id, {
+                        crop: {
+                          x: m,
+                          y: m,
+                          w: Math.max(20, 100 - m * 2),
+                          h: Math.max(20, 100 - m * 2),
+                          aspect: 'free',
+                        },
+                      });
+                    }}
+                    className="flex-1 accent-[var(--theme-accent)]"
+                  />
+                  <span className="w-8 text-right font-mono tabular-nums">{asset.crop?.x ?? 0}%</span>
+                </label>
+              </div>
+            )}
             <HistogramCanvas imageUrl={asset.previewUrl} />
           </div>
         )}
@@ -618,38 +720,88 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
         )}
 
         {asset.kind === 'ebook' && asset.ebookChapter && (
-          <div className="space-y-3 rounded-lg border border-zinc-200 bg-[#F4F1EA] p-4 text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-1.5">
+          <div
+            className={`space-y-3 rounded-lg border p-4 transition-colors ${
+              ebookTheme === 'obsidian'
+                ? 'border-zinc-800 bg-zinc-950 text-zinc-100'
+                : ebookTheme === 'sepia'
+                ? 'border-[#DFCFAF] bg-[#F2E7CF] text-[#3B2E1E]'
+                : 'border-zinc-200 bg-[#FAF9F6] text-zinc-900'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setEbookSize((s) => Math.max(12, s - 2))}
-                  className="rounded border border-zinc-300 px-2 py-0.5 dark:border-zinc-700"
+                  className="rounded border border-current/20 px-2 py-0.5"
                 >
                   A-
                 </button>
                 <button
                   type="button"
                   onClick={() => setEbookSize((s) => Math.min(22, s + 2))}
-                  className="rounded border border-zinc-300 px-2 py-0.5 dark:border-zinc-700"
+                  className="rounded border border-current/20 px-2 py-0.5"
                 >
                   A+
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setEbookSerif((v) => !v)}
+                  className="rounded border border-current/20 px-2 py-0.5"
+                >
+                  {ebookSerif ? 'Serif' : 'Sans'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setEbookSerif((v) => !v)}
-                className="rounded border border-zinc-300 px-2 py-0.5 dark:border-zinc-700"
-              >
-                {ebookSerif ? 'Serif' : 'Sans'}
-              </button>
+              <div className="flex items-center gap-1">
+                {(['paper', 'sepia', 'obsidian'] as const).map((th) => (
+                  <button
+                    key={th}
+                    type="button"
+                    aria-label={th}
+                    onClick={() => setEbookTheme(th)}
+                    className={`h-4 w-4 rounded-full border ${
+                      ebookTheme === th ? 'ring-1 ring-accent' : 'border-current/25'
+                    } ${
+                      th === 'paper'
+                        ? 'bg-[#FAF9F6]'
+                        : th === 'sepia'
+                        ? 'bg-[#F2E7CF]'
+                        : 'bg-zinc-950'
+                    }`}
+                  />
+                ))}
+              </div>
             </div>
+            <input
+              value={ebookQuery}
+              onChange={(e) => setEbookQuery(e.target.value)}
+              placeholder="Rechercher dans le chapitre…"
+              className="w-full rounded-md border border-current/20 bg-transparent px-2.5 py-1 text-xs outline-none"
+            />
             <div className={ebookSerif ? 'font-serif' : 'font-sans'} style={{ fontSize: `${ebookSize}px` }}>
               <div className="font-semibold">{asset.ebookChapter.chapter}</div>
               <div className="mt-2 space-y-2 leading-relaxed opacity-90">
-                {asset.ebookChapter.paragraphs.map((p, idx) => (
-                  <p key={idx}>{p}</p>
-                ))}
+                {asset.ebookChapter.paragraphs.map((p, idx) => {
+                  const q = ebookQuery.trim();
+                  if (!q || !p.toLowerCase().includes(q.toLowerCase())) {
+                    return <p key={idx}>{p}</p>;
+                  }
+                  const parts = p.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'));
+                  return (
+                    <p key={idx}>
+                      {parts.map((part, i) =>
+                        part.toLowerCase() === q.toLowerCase() ? (
+                          <mark key={i} className="rounded bg-amber-300/70 px-0.5 text-zinc-900">
+                            {part}
+                          </mark>
+                        ) : (
+                          part
+                        )
+                      )}
+                    </p>
+                  );
+                })}
               </div>
             </div>
           </div>

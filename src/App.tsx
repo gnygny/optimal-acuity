@@ -1,18 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
+  CheckSquare,
   ChevronRight,
   Clock,
   Copy,
   Folder,
   FolderPlus,
+  Globe,
   Grid,
   Inbox,
+  Keyboard,
+  Layers,
+  LayoutDashboard,
   Lock,
   Maximize2,
   Menu,
   Moon,
   Palette,
   Play,
+  Plug,
   Plus,
   Puzzle,
   Search,
@@ -30,17 +37,22 @@ import {
 } from 'lucide-react';
 import type {
   ActiveNavSection,
+  AiConnection,
   AiPlan,
   AssetItem,
+  CanvasBoard,
   EncryptedVaultEnvelope,
   FolderItem,
+  HistorySnapshot,
   LibraryDisplayPrefs,
   LibraryFilterScope,
+  LocalApiConfig,
   LocaleCode,
   PluginItem,
   SettingsTab,
   SmartFolderItem,
   SortMode,
+  TagGroup,
   TileSize,
   ViewLayout,
 } from './types';
@@ -67,6 +79,31 @@ import { ThemePanel } from './components/ThemePanel';
 import { UpdateBanner, UpdateModal, UpdatesSettingsCard } from './components/UpdateModal';
 import { LibraryDisplayBar } from './components/LibraryDisplayBar';
 import { LightboxModal } from './components/LightboxModal';
+import { SaveSettingsCard } from './components/SaveSettingsCard';
+import { StatisticsPanel } from './components/StatisticsPanel';
+import { YarnCanvasPanel } from './components/YarnCanvasPanel';
+import { CompareModal } from './components/CompareModal';
+import { BatchActionBar } from './components/BatchActionBar';
+import { SaveUrlModal } from './components/SaveUrlModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
+import {
+  ConnectionsSettingsPanel,
+  LibraryHistoryAndGroupsCard,
+} from './components/ConnectionsAndLibraryPanels';
+import {
+  DEFAULT_AI_CONNECTIONS,
+  DEFAULT_LOCAL_API_CONFIG,
+  applyBatchRename,
+  createAssetStack,
+  createHistorySnapshot,
+  mergeDuplicateGroup,
+  restoreHistorySnapshot,
+  type RenameRule,
+} from './utils/sootyFeatures';
+import {
+  areSettingsEqual,
+  type AppSettingsSnapshot,
+} from './utils/settingsBackup';
 import {
   DEFAULT_DISPLAY_PREFS,
   getAssetAspectClass,
@@ -126,6 +163,45 @@ const SETTINGS_GENERAL_LABELS: Record<LocaleCode, string> = {
   ru: 'Общие',
 };
 
+const STATS_NAV_LABELS: Record<LocaleCode, string> = {
+  fr: 'Statistiques',
+  en: 'Statistics',
+  'zh-CN': '统计',
+  'zh-TW': '統計',
+  ja: '統計',
+  ko: '통계',
+  de: 'Statistiken',
+  es: 'Estadísticas',
+  'pt-BR': 'Estatísticas',
+  ru: 'Статистика',
+};
+
+const CANVAS_NAV_LABELS: Record<LocaleCode, string> = {
+  fr: 'Canvas Yarn',
+  en: 'Yarn Canvas',
+  'zh-CN': 'Yarn 画布',
+  'zh-TW': 'Yarn 畫布',
+  ja: 'Yarn キャンバス',
+  ko: 'Yarn 캔버스',
+  de: 'Yarn-Leinwand',
+  es: 'Lienzo Yarn',
+  'pt-BR': 'Tela Yarn',
+  ru: 'Холст Yarn',
+};
+
+const CONNECTIONS_TAB_LABELS: Record<LocaleCode, string> = {
+  fr: 'Connexions',
+  en: 'Connections',
+  'zh-CN': '连接',
+  'zh-TW': '連線',
+  ja: '接続',
+  ko: '연결',
+  de: 'Verbindungen',
+  es: 'Conexiones',
+  'pt-BR': 'Conexões',
+  ru: 'Подключения',
+};
+
 interface PersistedState {
   assets: AssetItem[];
   folders: FolderItem[];
@@ -142,6 +218,7 @@ function loadInitialPrefs(): {
   plasma: PlasmaSettings;
   transparency: TransparencySettings;
   displayPrefs: LibraryDisplayPrefs;
+  savedAt: number | null;
 } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PREFS);
@@ -155,6 +232,7 @@ function loadInitialPrefs(): {
         plasma: sanitizePlasmaSettings(parsed.plasma),
         transparency: sanitizeTransparencySettings(parsed.transparency),
         displayPrefs: sanitizeDisplayPrefs(parsed.displayPrefs),
+        savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : null,
       };
     }
   } catch {
@@ -168,6 +246,7 @@ function loadInitialPrefs(): {
     plasma: { ...DEFAULT_PLASMA_SETTINGS },
     transparency: { ...DEFAULT_TRANSPARENCY_SETTINGS },
     displayPrefs: { ...DEFAULT_DISPLAY_PREFS },
+    savedAt: null,
   };
 }
 
@@ -227,6 +306,24 @@ export default function App() {
   const [transparency, setTransparency] = useState<TransparencySettings>(initialPrefs.transparency);
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
   const [updaterPrefs, setUpdaterPrefs] = useState<UpdaterPrefs>(loadInitialUpdaterPrefs);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(initialPrefs.savedAt);
+  const [savedSnapshot, setSavedSnapshot] = useState<AppSettingsSnapshot>(() => {
+    const initUp = loadInitialUpdaterPrefs();
+    return {
+      darkMode: initialPrefs.darkMode,
+      locale: initialPrefs.locale,
+      layout: initialPrefs.layout,
+      themeId: initialPrefs.themeId,
+      plasma: initialPrefs.plasma,
+      transparency: initialPrefs.transparency,
+      displayPrefs: initialPrefs.displayPrefs,
+      updaterPrefs: {
+        autoCheck: initUp.autoCheck,
+        installedVersionKey: initUp.installedVersionKey,
+        dismissedVersionKey: initUp.dismissedVersionKey,
+      },
+    };
+  });
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -291,6 +388,155 @@ export default function App() {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showEagleModal, setShowEagleModal] = useState(false);
+  const [showSaveUrlModal, setShowSaveUrlModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [undoSnapshot, setUndoSnapshot] = useState<AssetItem[] | null>(null);
+
+  const [tagGroups, setTagGroups] = useState<TagGroup[]>(() => {
+    try {
+      const raw = localStorage.getItem('oa_tag_groups_v1');
+      if (raw) return JSON.parse(raw) as TagGroup[];
+    } catch {
+      // ignore
+    }
+    return [
+      { id: 'tg-coastal', name: 'Littoral', color: '#2B5F56', tags: ['mer', 'côte', 'plage-matières'] },
+      { id: 'tg-craft', name: 'Atelier', color: '#8E6D4B', tags: ['céramique', 'studio', 'béton'] },
+    ];
+  });
+
+  const [historySnapshots, setHistorySnapshots] = useState<HistorySnapshot[]>(() => {
+    try {
+      const raw = localStorage.getItem('oa_history_snaps_v1');
+      if (raw) return JSON.parse(raw) as HistorySnapshot[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const [aiConnections, setAiConnections] = useState<AiConnection[]>(() => {
+    try {
+      const raw = localStorage.getItem('oa_ai_conns_v1');
+      if (raw) return JSON.parse(raw) as AiConnection[];
+    } catch {
+      // ignore
+    }
+    return DEFAULT_AI_CONNECTIONS;
+  });
+
+  const [localApiConfig, setLocalApiConfig] = useState<LocalApiConfig>(() => {
+    try {
+      const raw = localStorage.getItem('oa_local_api_v1');
+      if (raw) return JSON.parse(raw) as LocalApiConfig;
+    } catch {
+      // ignore
+    }
+    return DEFAULT_LOCAL_API_CONFIG;
+  });
+
+  const [canvasBoard, setCanvasBoard] = useState<CanvasBoard>(() => {
+    try {
+      const raw = localStorage.getItem('oa_yarn_board_v1');
+      if (raw) return JSON.parse(raw) as CanvasBoard;
+    } catch {
+      // ignore
+    }
+    const visualSeed = initialState.assets
+      .filter((a) => !a.trashed && (a.kind === 'image' || a.kind === 'raw'))
+      .slice(0, 3);
+    return {
+      id: 'board-default',
+      name: 'Moodboard Principal',
+      nodes: [
+        ...visualSeed.map((a, i) => ({
+          id: `seed-node-${a.id}`,
+          type: 'asset' as const,
+          assetId: a.id,
+          x: 64 + i * 240,
+          y: 72 + (i % 2) * 32,
+          width: 204,
+          height: 170,
+          locked: false,
+        })),
+        {
+          id: 'seed-note-1',
+          type: 'note',
+          x: 64,
+          y: 300,
+          width: 230,
+          height: 120,
+          text: 'Direction artistique : matières minérales, lumière basse et cadrages sereins.',
+          color: '#F6EFC9',
+          locked: false,
+        },
+      ],
+      strokes: [],
+      updatedAt: Date.now(),
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('oa_tag_groups_v1', JSON.stringify(tagGroups));
+    } catch {
+      // ignore
+    }
+  }, [tagGroups]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('oa_history_snaps_v1', JSON.stringify(historySnapshots.slice(0, 15)));
+    } catch {
+      // ignore
+    }
+  }, [historySnapshots]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('oa_ai_conns_v1', JSON.stringify(aiConnections));
+    } catch {
+      // ignore
+    }
+  }, [aiConnections]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('oa_local_api_v1', JSON.stringify(localApiConfig));
+    } catch {
+      // ignore
+    }
+  }, [localApiConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('oa_yarn_board_v1', JSON.stringify(canvasBoard));
+    } catch {
+      // ignore
+    }
+  }, [canvasBoard]);
+
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (e.key === '?' && !inField) {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
+      } else if (e.key === 'Escape') {
+        setShowShortcutsModal(false);
+        setShowSaveUrlModal(false);
+        setShowCompareModal(false);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewSmartInput, setShowNewSmartInput] = useState(false);
@@ -330,6 +576,81 @@ export default function App() {
     }, 3200);
   };
 
+  const currentSettingsSnapshot = useMemo<AppSettingsSnapshot>(
+    () => ({
+      darkMode,
+      locale,
+      layout,
+      themeId: activeTheme.id,
+      plasma,
+      transparency,
+      displayPrefs,
+      updaterPrefs: {
+        autoCheck: updaterPrefs.autoCheck,
+        installedVersionKey: updaterPrefs.installedVersionKey,
+        dismissedVersionKey: updaterPrefs.dismissedVersionKey,
+      },
+    }),
+    [darkMode, locale, layout, activeTheme.id, plasma, transparency, displayPrefs, updaterPrefs.autoCheck, updaterPrefs.installedVersionKey, updaterPrefs.dismissedVersionKey]
+  );
+
+  const isSettingsDirty = useMemo(
+    () => !areSettingsEqual(currentSettingsSnapshot, savedSnapshot),
+    [currentSettingsSnapshot, savedSnapshot]
+  );
+
+  const persistSettingsNow = useCallback(
+    (snap: AppSettingsSnapshot, nextUpdater: UpdaterPrefs, ts: number) => {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY_PREFS,
+          JSON.stringify({
+            darkMode: snap.darkMode,
+            locale: snap.locale,
+            layout: snap.layout,
+            themeId: snap.themeId,
+            plasma: snap.plasma,
+            transparency: snap.transparency,
+            displayPrefs: snap.displayPrefs,
+            savedAt: ts,
+          })
+        );
+        localStorage.setItem(UPDATER_STORAGE_KEY, JSON.stringify(nextUpdater));
+      } catch {
+        // ignore storage errors
+      }
+      setSavedSnapshot(snap);
+      setLastSavedAt(ts);
+    },
+    []
+  );
+
+  const handleSaveSettings = useCallback(() => {
+    const ts = Date.now();
+    persistSettingsNow(currentSettingsSnapshot, updaterPrefs, ts);
+    notify(locale === 'fr' ? 'Réglages enregistrés.' : 'Settings saved.');
+  }, [currentSettingsSnapshot, updaterPrefs, persistSettingsNow, locale]);
+
+  const handleImportSettings = useCallback(
+    (snap: AppSettingsSnapshot, ts: number) => {
+      const mergedUpdater: UpdaterPrefs = {
+        ...updaterPrefs,
+        ...snap.updaterPrefs,
+      };
+      setDarkMode(snap.darkMode);
+      setLocale(snap.locale);
+      setLayout(snap.layout);
+      setThemeId(snap.themeId);
+      setPlasma(snap.plasma);
+      setTransparency(snap.transparency);
+      setDisplayPrefs(snap.displayPrefs);
+      setUpdaterPrefs(mergedUpdater);
+      persistSettingsNow(snap, mergedUpdater, ts);
+      notify(snap.locale === 'fr' ? 'Réglages importés et enregistrés.' : 'Settings imported and saved.');
+    },
+    [updaterPrefs, persistSettingsNow]
+  );
+
   // Sync Tailwind v4 dark class, theme CSS variables, and preferences in localStorage
   useEffect(() => {
     const root = document.documentElement;
@@ -351,12 +672,13 @@ export default function App() {
           plasma,
           transparency,
           displayPrefs,
+          savedAt: lastSavedAt,
         })
       );
     } catch {
       // ignore
     }
-  }, [darkMode, locale, layout, activeTheme, plasma, transparency, displayPrefs]);
+  }, [darkMode, locale, layout, activeTheme, plasma, transparency, displayPrefs, lastSavedAt]);
 
   // Persist updater preferences
   useEffect(() => {
@@ -466,7 +788,9 @@ export default function App() {
         break;
       case 'smart': {
         const sf = smartFolders.find((s) => s.id === scope.id);
-        base = base.filter((a) => !a.trashed && (!sf || matchesAssetQuery(a, sf.query, folderNameMap)));
+        base = base.filter(
+          (a) => !a.trashed && (!sf || matchesAssetQuery(a, sf.query, folderNameMap, null, { tagGroups }))
+        );
         break;
       }
       case 'all':
@@ -478,10 +802,10 @@ export default function App() {
     const colorFilter = colorHex ? { hex: colorHex, minCoverage } : null;
     const matched = base.filter((a) => {
       if (formatTab !== 'all' && a.kind !== formatTab) return false;
-      return matchesAssetQuery(a, searchQuery, folderNameMap, colorFilter);
+      return matchesAssetQuery(a, searchQuery, folderNameMap, colorFilter, { tagGroups });
     });
     return sortAssets(matched, sortMode, colorHex);
-  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource]);
+  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource, tagGroups]);
 
   const selectedAsset = useMemo(
     () => assets.find((a) => a.id === selectedAssetId) ?? null,
@@ -810,12 +1134,16 @@ export default function App() {
 
   const renderAssetCard = (asset: AssetItem, idx: number, inMasonry = false) => {
     const isSelected = asset.id === selectedAssetId;
+    const isBatchSelected = selectedIds.includes(asset.id);
     const isDup = duplicateIds.has(asset.id);
     const isPlayable = asset.kind === 'audio' || asset.kind === 'video';
     const isContact = layout === 'contact';
     const aspectClass = getAssetAspectClass(asset, layout, displayPrefs.aspect);
     const showPalette = shouldShowCardPalette(asset, displayPrefs.showPalette);
     const hasFooter = !isContact && (displayPrefs.showCaptions || displayPrefs.showMeta || (displayPrefs.showTags && asset.tags.length > 0));
+    const stackCount = asset.stackId
+      ? assets.filter((x) => !x.trashed && x.stackId === asset.stackId).length
+      : 0;
 
     return (
       <div
@@ -824,14 +1152,48 @@ export default function App() {
         className={`animate-sooty-card app-card-bg group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.06] dark:hover:shadow-black/35 ${
           inMasonry ? 'mb-4 break-inside-avoid' : ''
         } ${
-          isSelected
+          isBatchSelected || isSelected
             ? 'border-accent ring-1 ring-accent'
             : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
         }`}
       >
+        {(selectMode || isBatchSelected) && (
+          <button
+            type="button"
+            aria-label={`Select ${asset.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedIds((prev) =>
+                prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
+              );
+            }}
+            className={`absolute left-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded border text-[11px] font-bold shadow-sm transition-colors ${
+              isBatchSelected
+                ? 'border-accent bg-accent text-accent-fg'
+                : 'border-white/80 bg-black/45 text-transparent hover:border-accent'
+            }`}
+          >
+            ✓
+          </button>
+        )}
+        {stackCount > 1 && (
+          <span
+            title={`${stackCount} éléments empilés`}
+            className="pointer-events-none absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white backdrop-blur-sm"
+          >
+            <Layers className="h-3 w-3" />
+            {stackCount}
+          </span>
+        )}
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            if (selectMode || e.shiftKey) {
+              setSelectedIds((prev) =>
+                prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
+              );
+              return;
+            }
             if (selectedAssetId !== asset.id) setAutoPlayMedia(false);
             setShowThemeDrawer(false);
             setSelectedAssetId(asset.id);
@@ -1057,6 +1419,22 @@ export default function App() {
           <Grid className="h-4 w-4 shrink-0" />
           <span className="truncate">{t.navLibrary}</span>
         </button>
+        <button
+          type="button"
+          data-testid="nav-canvas-button"
+          onClick={() => {
+            setActiveNav('canvas');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
+            activeNav === 'canvas'
+              ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+          }`}
+        >
+          <LayoutDashboard className="h-4 w-4 shrink-0" />
+          <span className="truncate">{CANVAS_NAV_LABELS[locale]}</span>
+        </button>
       </nav>
 
       {/* Library Filters */}
@@ -1221,10 +1599,28 @@ export default function App() {
         })}
       </div>
 
-      {/* Bottom Settings & quick preferences */}
-      <div className="mt-auto space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+      {/* Bottom Statistics, Settings & quick preferences */}
+      <div className="mt-auto space-y-1.5 border-t border-zinc-200 pt-3 dark:border-zinc-800">
         <button
           type="button"
+          data-testid="nav-stats-button"
+          onClick={() => {
+            setActiveNav('stats');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors whitespace-nowrap ${
+            activeNav === 'stats'
+              ? 'bg-zinc-200/75 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+          }`}
+        >
+          <BarChart3 className="h-4 w-4 shrink-0" />
+          <span className="truncate">{STATS_NAV_LABELS[locale]}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="nav-settings-button"
           onClick={() => {
             setActiveNav('settings');
             setMobileMenuOpen(false);
@@ -1373,6 +1769,26 @@ export default function App() {
             </button>
             <button
               type="button"
+              data-testid="save-url-trigger"
+              onClick={() => setShowSaveUrlModal(true)}
+              aria-label={locale === 'fr' ? 'Enregistrer une URL' : 'Save URL'}
+              title={locale === 'fr' ? 'Enregistrer un site ou post' : 'Save website or post'}
+              className="hidden rounded-lg border border-zinc-200/80 bg-white/82 p-2 text-zinc-700 transition-colors hover:bg-white sm:inline-flex dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Globe className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="shortcuts-trigger"
+              onClick={() => setShowShortcutsModal(true)}
+              aria-label={locale === 'fr' ? 'Raccourcis clavier' : 'Keyboard shortcuts'}
+              title={locale === 'fr' ? 'Raccourcis (?)' : 'Shortcuts (?)'}
+              className="hidden rounded-lg border border-zinc-200/80 bg-white/82 p-2 text-zinc-700 transition-colors hover:bg-white md:inline-flex dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setShowEagleModal(true)}
               className="hidden rounded-lg border border-zinc-200/80 bg-white/82 px-3 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-white sm:inline-flex whitespace-nowrap dark:border-zinc-800/80 dark:bg-[#14171D]/78 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
@@ -1478,9 +1894,79 @@ export default function App() {
                       {t.clearFilters}
                     </button>
                   )}
+                  {searchQuery.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sfName =
+                          searchQuery.trim().length > 22
+                            ? `${searchQuery.trim().slice(0, 22)}…`
+                            : searchQuery.trim();
+                        const newSf: SmartFolderItem = {
+                          id: `sf-${Date.now()}`,
+                          name: sfName,
+                          query: searchQuery.trim(),
+                        };
+                        setSmartFolders((prev) => [...prev, newSf]);
+                        notify(
+                          locale === 'fr'
+                            ? `Dossier intelligent « ${sfName} » créé.`
+                            : `Smart Folder “${sfName}” saved.`
+                        );
+                      }}
+                      className="text-xs font-medium text-accent hover:underline"
+                    >
+                      {locale === 'fr' ? '+ Dossier intelligent' : '+ Save Smart Folder'}
+                    </button>
+                  )}
+                  {scope.type === 'duplicates' && filteredAssets.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUndoSnapshot(assets);
+                        const sorted = [...filteredAssets].sort(
+                          (a, b) => b.rating - a.rating || b.sizeBytes - a.sizeBytes
+                        );
+                        const keeper = sorted[0];
+                        const dups = sorted.slice(1).map((d) => d.id);
+                        setAssets((prev) => mergeDuplicateGroup(prev, keeper.id, dups));
+                        notify(
+                          locale === 'fr'
+                            ? `Doublons fusionnés dans ${keeper.name}.`
+                            : `Merged duplicates into ${keeper.name}.`
+                        );
+                      }}
+                      className="rounded-md bg-accent/15 px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/25"
+                    >
+                      {locale === 'fr' ? 'Fusionner doublons' : 'Merge duplicates'}
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="select-mode-toggle"
+                    onClick={() => {
+                      setSelectMode((v) => {
+                        if (v) setSelectedIds([]);
+                        return !v;
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      selectMode || selectedIds.length > 0
+                        ? 'border-accent bg-accent/12 text-accent'
+                        : 'border-[#E4E0D7]/90 bg-white/82 text-[#3F3C36] hover:bg-white dark:border-[#262930]/90 dark:bg-[#141619]/78 dark:text-zinc-300'
+                    }`}
+                  >
+                    <CheckSquare className="h-3.5 w-3.5" />
+                    {selectedIds.length > 0
+                      ? `${selectedIds.length}`
+                      : locale === 'fr'
+                      ? 'Sélection'
+                      : 'Select'}
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setShowColorBar((v) => !v)}
@@ -1725,6 +2211,70 @@ export default function App() {
             </div>
           )}
 
+          {activeNav === 'stats' && (
+            <StatisticsPanel
+              assets={assets}
+              folders={folders}
+              locale={locale}
+              onJumpToScope={(nextScope) => {
+                setSimilarSource(null);
+                setFormatTab('all');
+                setSearchQuery('');
+                setColorHex(null);
+                setScope(nextScope);
+                setActiveNav('library');
+              }}
+              onJumpToFormat={(kind) => {
+                setSimilarSource(null);
+                setScope({ type: 'all' });
+                setSearchQuery('');
+                setColorHex(null);
+                setFormatTab(kind);
+                setActiveNav('library');
+              }}
+              onJumpToSearch={(query) => {
+                setSimilarSource(null);
+                setScope({ type: 'all' });
+                setFormatTab('all');
+                setColorHex(null);
+                setSearchQuery(query);
+                setActiveNav('library');
+              }}
+              onJumpToColor={(hex) => {
+                setSimilarSource(null);
+                setScope({ type: 'all' });
+                setFormatTab('all');
+                setSearchQuery('');
+                setColorHex(hex);
+                setShowColorBar(true);
+                setActiveNav('library');
+              }}
+              onSelectAsset={(assetId) => {
+                setSimilarSource(null);
+                setScope({ type: 'all' });
+                setFormatTab('all');
+                setSearchQuery('');
+                setColorHex(null);
+                setShowThemeDrawer(false);
+                setSelectedAssetId(assetId);
+                setActiveNav('library');
+              }}
+            />
+          )}
+
+          {activeNav === 'canvas' && (
+            <YarnCanvasPanel
+              board={canvasBoard}
+              assets={assets}
+              locale={locale}
+              onUpdateBoard={setCanvasBoard}
+              onSelectAsset={(assetId) => {
+                setSelectedAssetId(assetId);
+                setActiveNav('library');
+              }}
+            />
+          )}
+
           {activeNav === 'settings' && (
             <div className="animate-sooty-view mx-auto max-w-5xl space-y-6 p-6 lg:p-10">
               <div className="space-y-4">
@@ -1740,6 +2290,7 @@ export default function App() {
                   {(
                     [
                       { id: 'general', label: SETTINGS_GENERAL_LABELS[locale], icon: Settings },
+                      { id: 'connections', label: CONNECTIONS_TAB_LABELS[locale], icon: Plug },
                       { id: 'ai', label: t.navAi, icon: Sparkles },
                       { id: 'plugins', label: t.navPlugins, icon: Puzzle },
                       { id: 'security', label: t.navSecurity, icon: Shield },
@@ -1778,6 +2329,15 @@ export default function App() {
                   aria-labelledby="settings-tab-general"
                   className="animate-sooty-view space-y-6"
                 >
+                  <SaveSettingsCard
+                    snapshot={currentSettingsSnapshot}
+                    isDirty={isSettingsDirty}
+                    lastSavedAt={lastSavedAt}
+                    locale={locale}
+                    onSave={handleSaveSettings}
+                    onImport={handleImportSettings}
+                  />
+
                   {/* 40 Color Themes & Plasma Gradient Studio */}
                   <div className="app-card-bg rounded-xl border border-[#E4E0D7]/90 p-5 dark:border-[#262930]/90 sm:p-6">
                     <ThemePanel
@@ -1873,6 +2433,53 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+
+                  <LibraryHistoryAndGroupsCard
+                    assets={assets}
+                    folders={folders}
+                    smartFolders={smartFolders}
+                    tagGroups={tagGroups}
+                    historySnapshots={historySnapshots}
+                    locale={locale}
+                    onSaveSnapshot={(label) => {
+                      const snap = createHistorySnapshot(assets, label);
+                      setHistorySnapshots((prev) => [snap, ...prev].slice(0, 15));
+                      notify(locale === 'fr' ? `Instantané « ${snap.label} » enregistré.` : `Snapshot “${snap.label}” saved.`);
+                    }}
+                    onRestoreSnapshot={(snap) => {
+                      setUndoSnapshot(assets);
+                      setAssets((prev) => restoreHistorySnapshot(prev, snap));
+                      notify(locale === 'fr' ? `État « ${snap.label} » restauré.` : `Restored “${snap.label}”.`);
+                    }}
+                    onDeleteSnapshot={(id) =>
+                      setHistorySnapshots((prev) => prev.filter((s) => s.id !== id))
+                    }
+                    onUpdateTagGroups={setTagGroups}
+                  />
+                </div>
+              )}
+
+              {settingsTab === 'connections' && (
+                <div
+                  role="tabpanel"
+                  id="settings-panel-connections"
+                  aria-labelledby="settings-tab-connections"
+                  className="animate-sooty-view"
+                >
+                  <ConnectionsSettingsPanel
+                    connections={aiConnections}
+                    apiConfig={localApiConfig}
+                    folders={folders}
+                    locale={locale}
+                    onUpdateConnection={(id, patch) =>
+                      setAiConnections((prev) =>
+                        prev.map((c) => (c.id === id ? { ...c, ...patch } : c))
+                      )
+                    }
+                    onUpdateApiConfig={(patch) =>
+                      setLocalApiConfig((prev) => ({ ...prev, ...patch }))
+                    }
+                  />
                 </div>
               )}
 
@@ -2021,6 +2628,110 @@ export default function App() {
             setAssets((prev) => [...imported, ...prev]);
             setActiveNav('library');
             notify(`${imported.length} élément(s) importés depuis Eagle sans altérer la source.`);
+          }}
+        />
+      )}
+
+      {/* Save Website / Post URL Modal */}
+      {showSaveUrlModal && (
+        <SaveUrlModal
+          folders={folders}
+          locale={locale}
+          onSave={(newAsset) => {
+            setAssets((prev) => [newAsset, ...prev]);
+            setActiveNav('library');
+            notify(
+              locale === 'fr'
+                ? `Page ${newAsset.webMeta?.domain ?? ''} enregistrée.`
+                : `Saved ${newAsset.webMeta?.domain ?? 'webpage'}.`
+            );
+          }}
+          onClose={() => setShowSaveUrlModal(false)}
+        />
+      )}
+
+      {/* Keyboard Shortcuts & Search Syntax Modal */}
+      {showShortcutsModal && (
+        <ShortcutsModal locale={locale} onClose={() => setShowShortcutsModal(false)} />
+      )}
+
+      {/* Side-by-Side Comparison Modal */}
+      {showCompareModal && (
+        <CompareModal
+          assets={assets.filter((a) => selectedIds.includes(a.id))}
+          locale={locale}
+          onRate={(id, rating) => handleUpdateAsset(id, { rating })}
+          onClose={() => setShowCompareModal(false)}
+        />
+      )}
+
+      {/* Floating Batch Operations Bar */}
+      {activeNav === 'library' && (
+        <BatchActionBar
+          selectedIds={selectedIds}
+          folders={folders}
+          locale={locale}
+          canUndo={undoSnapshot !== null}
+          onUndo={() => {
+            if (!undoSnapshot) return;
+            setAssets(undoSnapshot);
+            setUndoSnapshot(null);
+            notify(locale === 'fr' ? 'Dernière action annulée.' : 'Last action undone.');
+          }}
+          onClearSelection={() => {
+            setSelectedIds([]);
+            setSelectMode(false);
+          }}
+          onAddTag={(tag) => {
+            setUndoSnapshot(assets);
+            setAssets((prev) =>
+              prev.map((a) =>
+                selectedIds.includes(a.id) && !a.tags.includes(tag)
+                  ? { ...a, tags: [...a.tags, tag] }
+                  : a
+              )
+            );
+            notify(`Tag « ${tag} » ajouté à ${selectedIds.length} élément(s).`);
+          }}
+          onMoveFolder={(folderId) => {
+            setUndoSnapshot(assets);
+            setAssets((prev) =>
+              prev.map((a) => (selectedIds.includes(a.id) ? { ...a, folderId } : a))
+            );
+            notify(locale === 'fr' ? 'Fichiers déplacés.' : 'Assets moved.');
+          }}
+          onSetRating={(rating) => {
+            setUndoSnapshot(assets);
+            setAssets((prev) =>
+              prev.map((a) => (selectedIds.includes(a.id) ? { ...a, rating } : a))
+            );
+            notify(`Note ${rating}★ appliquée.`);
+          }}
+          onBatchRename={(rule: RenameRule) => {
+            setUndoSnapshot(assets);
+            setAssets((prev) => applyBatchRename(prev, selectedIds, rule));
+            notify(
+              locale === 'fr'
+                ? `${selectedIds.length} fichier(s) renommés.`
+                : `Renamed ${selectedIds.length} asset(s).`
+            );
+          }}
+          onCreateStack={() => {
+            setUndoSnapshot(assets);
+            setAssets((prev) => createAssetStack(prev, selectedIds));
+            setSelectedIds([]);
+            setSelectMode(false);
+            notify(locale === 'fr' ? 'Pile créée.' : 'Stack created.');
+          }}
+          onCompare={() => setShowCompareModal(true)}
+          onTrash={() => {
+            setUndoSnapshot(assets);
+            setAssets((prev) =>
+              prev.map((a) => (selectedIds.includes(a.id) ? { ...a, trashed: true } : a))
+            );
+            setSelectedIds([]);
+            setSelectMode(false);
+            notify(locale === 'fr' ? 'Éléments déplacés vers la corbeille.' : 'Moved to Trash.');
           }}
         />
       )}
