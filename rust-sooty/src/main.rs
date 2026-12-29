@@ -1922,6 +1922,7 @@ impl SootyApp {
         deck.into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_asset_preview(
         &self,
         asset: &LibraryAsset,

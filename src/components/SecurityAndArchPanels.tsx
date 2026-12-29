@@ -199,7 +199,7 @@ const ARCH_FILES: ArchFile[] = [
 name = "optimal-acuity"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.101"
 license = "Apache-2.0"
 
 [dependencies]

@@ -2,7 +2,7 @@
 name = "optimal-acuity"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.101"
 license = "Apache-2.0"
 description = "Native Rust + GPUI local-first visual asset manager with hybrid post-quantum SQLite vault."
 
