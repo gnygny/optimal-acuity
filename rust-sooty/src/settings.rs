@@ -17,6 +17,8 @@ pub struct PersistedSettings {
     pub plasma_paused: bool,
     pub transparency_preset: String,
     pub layout: String,
+    pub masonry_style: String,
+    pub asset_order: Vec<String>,
     pub tile_size: String,
     pub card_aspect: String,
     pub sort_mode: String,
@@ -53,11 +55,13 @@ impl Default for PersistedSettings {
             theme_family: "all".to_string(),
             plasma_enabled: true,
             plasma_style: "aurora".to_string(),
-            plasma_intensity: 58,
+            plasma_intensity: 82,
             plasma_speed: 50,
             plasma_paused: false,
             transparency_preset: "frosted".to_string(),
             layout: "grid".to_string(),
+            masonry_style: "editorial".to_string(),
+            asset_order: Vec::new(),
             tile_size: "normal".to_string(),
             card_aspect: "auto".to_string(),
             sort_mode: "recent".to_string(),
@@ -179,5 +183,7 @@ mod tests {
         assert_eq!(decoded.plasma_style, "aurora");
         assert_eq!(decoded.transparency_preset, "frosted");
         assert_eq!(decoded.plasma_speed, 50);
+        assert_eq!(decoded.masonry_style, "editorial");
+        assert!(decoded.asset_order.is_empty());
     }
 }

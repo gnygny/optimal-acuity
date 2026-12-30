@@ -66,8 +66,8 @@ import {
   searchByDescription,
   sortAssets,
 } from './utils/searchParser';
-import { decryptVaultPayload, encryptVaultPayload, sha256Hex } from './utils/cryptoVault';
-import { inferKindFromExt } from './utils/eagleImport';
+import { decryptVaultPayload, encryptVaultPayload } from './utils/cryptoVault';
+import { analyzeDroppedFiles, type FileAnalysisEntry } from './utils/fileAnalyzer';
 import { buildLocalAiPlan } from './utils/aiPlanner';
 import { I18N, LOCALE_OPTIONS } from './utils/i18n';
 import { AssetThumbnail } from './components/AssetThumbnail';
@@ -113,12 +113,20 @@ import {
   DEFAULT_DISPLAY_PREFS,
   getAssetAspectClass,
   getGridColumnsClass,
-  getMasonryColumnsClass,
   groupAssetsByTimeline,
   resolveLayout,
   sanitizeDisplayPrefs,
   shouldShowCardPalette,
 } from './utils/libraryDisplay';
+import {
+  DEFAULT_MASONRY_STYLE,
+  getMasonryCardBasis,
+  getMasonryStyle,
+  sanitizeMasonryStyle,
+  type MasonryStyleId,
+} from './utils/masonryStyles';
+import { MasonryStylePicker } from './components/MasonryStylePicker';
+import { FileAnalysisReport, FileDropOverlay } from './components/FileDropOverlayAndReport';
 import {
   DEFAULT_PLASMA_SETTINGS,
   DEFAULT_THEME_ID,
@@ -219,6 +227,8 @@ function loadInitialPrefs(): {
   darkMode: boolean;
   locale: LocaleCode;
   layout: ViewLayout;
+  masonryStyle: MasonryStyleId;
+  customOrder: string[];
   themeId: string;
   plasma: PlasmaSettings;
   transparency: TransparencySettings;
@@ -233,6 +243,10 @@ function loadInitialPrefs(): {
         darkMode: Boolean(parsed.darkMode),
         locale: parsed.locale in I18N ? (parsed.locale as LocaleCode) : 'fr',
         layout: resolveLayout(parsed.layout),
+        masonryStyle: sanitizeMasonryStyle(parsed.masonryStyle),
+        customOrder: Array.isArray(parsed.customOrder)
+          ? parsed.customOrder.filter((x: unknown): x is string => typeof x === 'string')
+          : [],
         themeId: typeof parsed.themeId === 'string' ? getThemeById(parsed.themeId).id : DEFAULT_THEME_ID,
         plasma: sanitizePlasmaSettings(parsed.plasma),
         transparency: sanitizeTransparencySettings(parsed.transparency),
@@ -247,6 +261,8 @@ function loadInitialPrefs(): {
     darkMode: false,
     locale: 'fr',
     layout: 'masonry',
+    masonryStyle: DEFAULT_MASONRY_STYLE,
+    customOrder: [],
     themeId: DEFAULT_THEME_ID,
     plasma: { ...DEFAULT_PLASMA_SETTINGS },
     transparency: { ...DEFAULT_TRANSPARENCY_SETTINGS },
@@ -306,6 +322,14 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(initialPrefs.darkMode);
   const [locale, setLocale] = useState<LocaleCode>(initialPrefs.locale);
   const [layout, setLayout] = useState<ViewLayout>(initialPrefs.layout);
+  const [masonryStyle, setMasonryStyle] = useState<MasonryStyleId>(initialPrefs.masonryStyle);
+  const [customOrder, setCustomOrder] = useState<string[]>(initialPrefs.customOrder);
+  const [draggingAssetIds, setDraggingAssetIds] = useState<string[]>([]);
+  const [dragHoverAssetId, setDragHoverAssetId] = useState<string | null>(null);
+  const [fileDragOver, setFileDragOver] = useState(false);
+  const [analyzingFiles, setAnalyzingFiles] = useState(false);
+  const [analysisReport, setAnalysisReport] = useState<FileAnalysisEntry[]>([]);
+  const fileDragDepthRef = useRef(0);
   const [themeId, setThemeId] = useState<string>(initialPrefs.themeId);
   const [plasma, setPlasma] = useState<PlasmaSettings>(initialPrefs.plasma);
   const [transparency, setTransparency] = useState<TransparencySettings>(initialPrefs.transparency);
@@ -318,6 +342,7 @@ export default function App() {
       darkMode: initialPrefs.darkMode,
       locale: initialPrefs.locale,
       layout: initialPrefs.layout,
+      masonryStyle: initialPrefs.masonryStyle,
       themeId: initialPrefs.themeId,
       plasma: initialPrefs.plasma,
       transparency: initialPrefs.transparency,
@@ -580,6 +605,7 @@ export default function App() {
       darkMode,
       locale,
       layout,
+      masonryStyle,
       themeId: activeTheme.id,
       plasma,
       transparency,
@@ -590,7 +616,7 @@ export default function App() {
         dismissedVersionKey: updaterPrefs.dismissedVersionKey,
       },
     }),
-    [darkMode, locale, layout, activeTheme.id, plasma, transparency, displayPrefs, updaterPrefs.autoCheck, updaterPrefs.installedVersionKey, updaterPrefs.dismissedVersionKey]
+    [darkMode, locale, layout, masonryStyle, activeTheme.id, plasma, transparency, displayPrefs, updaterPrefs.autoCheck, updaterPrefs.installedVersionKey, updaterPrefs.dismissedVersionKey]
   );
 
   const isSettingsDirty = useMemo(
@@ -607,6 +633,8 @@ export default function App() {
             darkMode: snap.darkMode,
             locale: snap.locale,
             layout: snap.layout,
+            masonryStyle: snap.masonryStyle ?? DEFAULT_MASONRY_STYLE,
+            customOrder,
             themeId: snap.themeId,
             plasma: snap.plasma,
             transparency: snap.transparency,
@@ -621,7 +649,7 @@ export default function App() {
       setSavedSnapshot(snap);
       setLastSavedAt(ts);
     },
-    []
+    [customOrder]
   );
 
   const handleSaveSettings = useCallback(() => {
@@ -639,6 +667,7 @@ export default function App() {
       setDarkMode(snap.darkMode);
       setLocale(snap.locale);
       setLayout(snap.layout);
+      if (snap.masonryStyle) setMasonryStyle(sanitizeMasonryStyle(snap.masonryStyle));
       setThemeId(snap.themeId);
       setPlasma(snap.plasma);
       setTransparency(snap.transparency);
@@ -667,6 +696,8 @@ export default function App() {
           darkMode,
           locale,
           layout,
+          masonryStyle,
+          customOrder,
           themeId: activeTheme.id,
           plasma,
           transparency,
@@ -811,8 +842,18 @@ export default function App() {
       if (formatTab !== 'all' && a.kind !== formatTab) return false;
       return matchesAssetQuery(a, searchQuery, folderNameMap, colorFilter, { tagGroups });
     });
-    return sortAssets(matched, sortMode, colorHex);
-  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource, tagGroups, aiDescribeMode, aiSearchSettings.enabled]);
+    const sorted = sortAssets(matched, sortMode, colorHex);
+    if (layout === 'masonry' && customOrder.length > 0) {
+      const rank = new Map<string, number>();
+      customOrder.forEach((id, i) => rank.set(id, i));
+      return [...sorted].sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.id) ? rank.get(b.id)! : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+      });
+    }
+    return sorted;
+  }, [assets, scope, formatTab, smartFolders, folderNameMap, searchQuery, colorHex, minCoverage, sortMode, duplicateIds, similarSource, tagGroups, aiDescribeMode, aiSearchSettings.enabled, layout, customOrder]);
 
   const selectedAsset = useMemo(
     () => assets.find((a) => a.id === selectedAssetId) ?? null,
@@ -868,57 +909,66 @@ export default function App() {
     notify(`Dossier intelligent « ${name} » enregistré.`);
   };
 
-  // Real local file import with Web Crypto SHA-256 hashing
+  // Real local single/multi-file drop & analysis (SHA-256, dimensions, palette, duration, docs)
   const handleImportFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const added: AssetItem[] = [];
-    for (const file of Array.from(fileList)) {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const hash = await sha256Hex(buf);
-      const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'bin';
-      const kind = inferKindFromExt(ext);
-      let previewUrl: string | undefined;
-      let mediaUrl: string | undefined;
-      if (file.type.startsWith('image/') && file.size < 3_500_000) {
-        previewUrl = await new Promise<string | undefined>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
-          reader.onerror = () => resolve(undefined);
-          reader.readAsDataURL(file);
-        });
+    const files = Array.from(fileList);
+    setAnalyzingFiles(true);
+    try {
+      const existingHashes = new Set(assets.map((a) => a.sha256));
+      const targetFolder = scope.type === 'folder' ? scope.id : null;
+      const { assets: analyzedAssets, entries } = await analyzeDroppedFiles(
+        files,
+        existingHashes,
+        targetFolder
+      );
+      if (analyzedAssets.length > 0) {
+        setAssets((prev) => [...analyzedAssets, ...prev]);
+        setAnalysisReport(entries);
+        setSelectedAssetId(analyzedAssets[0].id);
+        setShowThemeDrawer(false);
+        setActiveNav('library');
+        const dups = entries.filter((e) => e.isDuplicate).length;
+        notify(
+          locale === 'fr'
+            ? `${analyzedAssets.length} fichier(s) analysé(s)${dups > 0 ? ` · ${dups} doublon(s)` : ''}.`
+            : `${analyzedAssets.length} file(s) analyzed${dups > 0 ? ` · ${dups} duplicate(s)` : ''}.`
+        );
       }
-      if (
-        file.type.startsWith('audio/') ||
-        file.type.startsWith('video/') ||
-        kind === 'audio' ||
-        kind === 'video'
-      ) {
-        mediaUrl = URL.createObjectURL(file);
-      }
-      added.push({
-        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: file.name,
-        ext,
-        kind,
-        sizeBytes: file.size,
-        rating: 0,
-        tags: ['importé'],
-        folderId: scope.type === 'folder' ? scope.id : null,
-        trashed: false,
-        createdAt: Date.now(),
-        lastUsedAt: Date.now(),
-        notes: '',
-        sha256: hash,
-        previewUrl,
-        mediaUrl,
-        colors: [{ hex: '#6F6E6A', coverage: 50 }],
-        annotations: [],
-        customFields: { mime: file.type || 'application/octet-stream' },
-      });
+    } finally {
+      setAnalyzingFiles(false);
     }
-    setAssets((prev) => [...added, ...prev]);
-    setActiveNav('library');
-    notify(`${added.length} fichier(s) importé(s) et haché(s) en SHA-256.`);
+  };
+
+  const reorderMasonryCards = (movingIds: string[], targetId: string) => {
+    if (movingIds.length === 0 || movingIds.includes(targetId)) return;
+    const currentIds = filteredAssets.map((a) => a.id);
+    const movingSet = new Set(movingIds);
+    const orderedMoving = currentIds.filter((id) => movingSet.has(id));
+    if (orderedMoving.length === 0) return;
+    const remaining = currentIds.filter((id) => !movingSet.has(id));
+    const targetIdx = remaining.indexOf(targetId);
+    if (targetIdx < 0) return;
+    const nextOrder = [
+      ...remaining.slice(0, targetIdx),
+      ...orderedMoving,
+      ...remaining.slice(targetIdx),
+    ];
+    // Preserve any assets currently filtered out at the end
+    const seen = new Set(nextOrder);
+    for (const a of assets) {
+      if (!seen.has(a.id)) nextOrder.push(a.id);
+    }
+    setCustomOrder(nextOrder);
+    notify(
+      locale === 'fr'
+        ? orderedMoving.length > 1
+          ? `${orderedMoving.length} cartes déplacées ensemble.`
+          : 'Carte déplacée.'
+        : orderedMoving.length > 1
+          ? `Moved ${orderedMoving.length} cards together.`
+          : 'Card moved.'
+    );
   };
 
   // AI Plan approval + atomic Undo
@@ -1140,7 +1190,7 @@ export default function App() {
   }, [scope, folders, smartFolders, similarSource, t]);
 
   const gridColsClass = getGridColumnsClass(layout, displayPrefs.tileSize);
-  const masonryColsClass = getMasonryColumnsClass(displayPrefs.tileSize);
+  const activeMasonryPreset = getMasonryStyle(masonryStyle);
   const timelineGroups = useMemo(
     () => (layout === 'timeline' ? groupAssetsByTimeline(filteredAssets, locale) : []),
     [layout, filteredAssets, locale]
@@ -1149,10 +1199,16 @@ export default function App() {
   const renderAssetCard = (asset: AssetItem, idx: number, inMasonry = false) => {
     const isSelected = asset.id === selectedAssetId;
     const isBatchSelected = selectedIds.includes(asset.id);
+    const isDragging = draggingAssetIds.includes(asset.id);
+    const isDragTarget = inMasonry && dragHoverAssetId === asset.id && !isDragging;
     const isDup = duplicateIds.has(asset.id);
     const isPlayable = asset.kind === 'audio' || asset.kind === 'video';
     const isContact = layout === 'contact';
-    const aspectClass = getAssetAspectClass(asset, layout, displayPrefs.aspect);
+    const masonryBasis = inMasonry
+      ? getMasonryCardBasis(masonryStyle, idx, displayPrefs.tileSize)
+      : null;
+    const aspectClass =
+      masonryBasis?.aspectOverride ?? getAssetAspectClass(asset, layout, displayPrefs.aspect);
     const showPalette = shouldShowCardPalette(asset, displayPrefs.showPalette);
     const hasFooter = !isContact && (displayPrefs.showCaptions || displayPrefs.showMeta || (displayPrefs.showTags && asset.tags.length > 0));
     const stackCount = asset.stackId
@@ -1162,13 +1218,60 @@ export default function App() {
     return (
       <div
         key={asset.id}
-        style={{ animationDelay: `${Math.min(idx, 10) * 28}ms` }}
-        className={`animate-sooty-card app-card-bg group relative flex flex-col overflow-hidden rounded-lg border text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/[0.06] dark:hover:shadow-black/35 ${
-          inMasonry ? 'mb-4 break-inside-avoid' : ''
-        } ${
-          isBatchSelected || isSelected
-            ? 'border-accent ring-1 ring-accent'
-            : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
+        draggable={inMasonry}
+        onDragStart={(e) => {
+          if (!inMasonry) return;
+          const moving =
+            isBatchSelected && selectedIds.length > 1 ? selectedIds : [asset.id];
+          setDraggingAssetIds(moving);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('application/x-sooty-card', JSON.stringify(moving));
+        }}
+        onDragOver={(e) => {
+          if (!inMasonry || draggingAssetIds.length === 0) return;
+          if (!e.dataTransfer.types.includes('application/x-sooty-card')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          if (dragHoverAssetId !== asset.id) setDragHoverAssetId(asset.id);
+        }}
+        onDrop={(e) => {
+          if (!inMasonry || !e.dataTransfer.types.includes('application/x-sooty-card')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          reorderMasonryCards(draggingAssetIds, asset.id);
+          setDraggingAssetIds([]);
+          setDragHoverAssetId(null);
+        }}
+        onDragEnd={() => {
+          setDraggingAssetIds([]);
+          setDragHoverAssetId(null);
+        }}
+        style={{
+          animationDelay: `${Math.min(idx, 10) * 28}ms`,
+          ...(masonryBasis
+            ? {
+                flexBasis: masonryBasis.flexBasis,
+                flexGrow: masonryBasis.flexGrow,
+                minWidth: masonryStyle === 'compact' ? '130px' : '180px',
+                maxWidth: '100%',
+              }
+            : {}),
+        }}
+        className={`animate-sooty-card app-card-bg group relative flex flex-col overflow-hidden border text-left transition-all duration-200 hover:-translate-y-0.5 ${
+          inMasonry
+            ? `${activeMasonryPreset.cardRadiusClass} ${activeMasonryPreset.cardPaddingClass} ${
+                activeMasonryPreset.showShadow
+                  ? 'hover:shadow-md hover:shadow-black/[0.08] dark:hover:shadow-black/40'
+                  : ''
+              } cursor-grab active:cursor-grabbing ${masonryBasis?.extraClass ?? ''}`
+            : 'rounded-lg hover:shadow-md hover:shadow-black/[0.06] dark:hover:shadow-black/35'
+        } ${isDragging ? 'scale-[0.98] opacity-45' : ''} ${
+          isDragTarget
+            ? 'ring-2 ring-accent ring-offset-2 ring-offset-transparent'
+            : isBatchSelected || isSelected
+              ? 'border-accent ring-1 ring-accent'
+              : 'border-[#E4E0D7]/90 hover:border-[#CFC9BC] dark:border-[#262930]/90 dark:hover:border-zinc-600'
         }`}
       >
         {(selectMode || isBatchSelected) && (
@@ -1685,12 +1788,31 @@ export default function App() {
   return (
     <div
       className="relative flex min-h-screen text-[#1C1B18] dark:text-[#F4F4F5]"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
+      onDragEnter={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
+        fileDragDepthRef.current += 1;
+        setFileDragOver(true);
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+        if (fileDragDepthRef.current === 0) setFileDragOver(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        fileDragDepthRef.current = 0;
+        setFileDragOver(false);
         void handleImportFiles(e.dataTransfer.files);
       }}
     >
+      <FileDropOverlay visible={fileDragOver} locale={locale} />
       {/* Optional Checkerboard Preview for Transparency */}
       {transparency.enabled && transparency.showCheckerPreview && (
         <div
@@ -2163,6 +2285,17 @@ export default function App() {
                 </div>
               )}
 
+              <FileAnalysisReport
+                entries={analysisReport}
+                locale={locale}
+                analyzing={analyzingFiles}
+                onSelectAsset={(id) => {
+                  setShowThemeDrawer(false);
+                  setSelectedAssetId(id);
+                }}
+                onDismiss={() => setAnalysisReport([])}
+              />
+
               {/* Asset Content */}
               {filteredAssets.length === 0 ? (
                 <div className="app-card-bg flex flex-col items-center justify-center rounded-xl border border-zinc-200/80 px-6 py-20 text-center dark:border-zinc-800/80">
@@ -2293,12 +2426,40 @@ export default function App() {
                   </table>
                 </div>
               ) : layout === 'masonry' ? (
-                <div
-                  key={`masonry-${displayPrefs.tileSize}-${displayPrefs.aspect}`}
-                  data-testid="library-masonry"
-                  className={`gap-4 ${masonryColsClass}`}
-                >
-                  {filteredAssets.map((asset, idx) => renderAssetCard(asset, idx, true))}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <span>
+                      {locale === 'fr'
+                        ? `Masonry · ${activeMasonryPreset.nameFr} — glissez une carte (ou plusieurs sélectionnées) pour réorganiser`
+                        : `Masonry · ${activeMasonryPreset.nameEn} — drag a card (or selected group) to reorder`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {draggingAssetIds.length > 0 && (
+                        <span className="rounded bg-accent px-2 py-0.5 font-medium text-accent-fg">
+                          {draggingAssetIds.length}{' '}
+                          {locale === 'fr' ? 'en déplacement' : 'moving'}
+                        </span>
+                      )}
+                      {customOrder.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomOrder([])}
+                          className="rounded border border-[#E4E0D7] px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:border-accent dark:border-[#2A2E37] dark:text-zinc-300"
+                        >
+                          {locale === 'fr' ? 'Réinitialiser l’ordre' : 'Reset order'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    key={`masonry-${masonryStyle}-${displayPrefs.tileSize}-${displayPrefs.aspect}`}
+                    data-testid="library-masonry"
+                    data-masonry-style={masonryStyle}
+                    style={{ gap: `${activeMasonryPreset.gapPx}px` }}
+                    className="flex flex-wrap items-start"
+                  >
+                    {filteredAssets.map((asset, idx) => renderAssetCard(asset, idx, true))}
+                  </div>
                 </div>
               ) : layout === 'timeline' ? (
                 <div data-testid="library-timeline" className="space-y-6">
@@ -2485,6 +2646,24 @@ export default function App() {
                       onResetAppearance={handleResetAppearance}
                     />
                   </div>
+
+                  {/* 10 Masonry Layout Styles */}
+                  <MasonryStylePicker
+                    value={masonryStyle}
+                    locale={locale}
+                    onChange={(nextStyle) => {
+                      setMasonryStyle(nextStyle);
+                      notify(
+                        locale === 'fr'
+                          ? `Style Masonry : ${getMasonryStyle(nextStyle).nameFr}`
+                          : `Masonry style: ${getMasonryStyle(nextStyle).nameEn}`
+                      );
+                    }}
+                    onOpenMasonryView={() => {
+                      setLayout('masonry');
+                      setActiveNav('library');
+                    }}
+                  />
 
                   <UpdatesSettingsCard
                     result={updateResult}

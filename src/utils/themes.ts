@@ -54,7 +54,7 @@ export const DEFAULT_THEME_ID = 'pine';
 export const DEFAULT_PLASMA_SETTINGS: PlasmaSettings = {
   enabled: true,
   style: 'aurora',
-  intensity: 58,
+  intensity: 82,
   speed: 1,
   paused: false,
 };
@@ -873,8 +873,8 @@ export function buildThemeCssVars(
   const [r, g, b] = hexToRgbTuple(accent);
   const [c1, c2, c3, c4] = darkMode ? theme.plasmaDark : theme.plasmaLight;
 
-  // Map 0..100 slider to a calibrated opacity range so both light and dark modes stay crisp & legible
-  const maxOpacity = darkMode ? 0.92 : 0.78;
+  // Map 0..100 slider to a rich, dense opacity range across light and dark modes
+  const maxOpacity = darkMode ? 1 : 0.94;
   const opacity = plasma.enabled ? Number(((plasma.intensity / 100) * maxOpacity).toFixed(3)) : 0;
   const cycleSeconds = Number((26 / Math.max(0.3, plasma.speed)).toFixed(2));
 
@@ -886,8 +886,8 @@ export function buildThemeCssVars(
     ? Number((transparency.surfaceOpacity / 100).toFixed(3))
     : plasma.enabled
       ? darkMode
-        ? 0.76
-        : 0.82
+        ? 0.72
+        : 0.78
       : 1;
   const cardAlpha = transparency.enabled
     ? Number(Math.min(1, surfaceAlpha + 0.04).toFixed(3))
@@ -895,7 +895,7 @@ export function buildThemeCssVars(
   const drawerAlpha = transparency.enabled
     ? Number(Math.max(surfaceAlpha, Math.min(0.92, surfaceAlpha + 0.14)).toFixed(3))
     : 0.88;
-  const blurPx = transparency.enabled ? transparency.blurPx : plasma.enabled ? 12 : 0;
+  const blurPx = transparency.enabled ? transparency.blurPx : plasma.enabled ? 14 : 0;
 
   const baseRgb = darkMode ? '15, 16, 18' : '246, 245, 241';
   const sidebarRgb = darkMode ? '20, 22, 25' : '239, 236, 230';

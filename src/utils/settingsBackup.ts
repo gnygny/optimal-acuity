@@ -7,6 +7,11 @@ import {
   type PlasmaSettings,
   type TransparencySettings,
 } from './themes';
+import {
+  DEFAULT_MASONRY_STYLE,
+  sanitizeMasonryStyle,
+  type MasonryStyleId,
+} from './masonryStyles';
 import { sanitizeUpdaterPrefs, type UpdaterPrefs } from './updater';
 
 export const SETTINGS_BACKUP_FORMAT = 'optimal-acuity-settings-v1';
@@ -28,6 +33,7 @@ export interface AppSettingsSnapshot {
   darkMode: boolean;
   locale: LocaleCode;
   layout: ViewLayout;
+  masonryStyle?: MasonryStyleId;
   themeId: string;
   plasma: PlasmaSettings;
   transparency: TransparencySettings;
@@ -50,6 +56,7 @@ export function normalizeSettingsSnapshot(raw: Partial<AppSettingsSnapshot>): Ap
     darkMode: Boolean(raw.darkMode),
     locale,
     layout: resolveLayout(raw.layout),
+    masonryStyle: raw.masonryStyle ? sanitizeMasonryStyle(raw.masonryStyle) : DEFAULT_MASONRY_STYLE,
     themeId: typeof raw.themeId === 'string' ? getThemeById(raw.themeId).id : getThemeById('').id,
     plasma: sanitizePlasmaSettings(raw.plasma),
     transparency: sanitizeTransparencySettings(raw.transparency),

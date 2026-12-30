@@ -68,6 +68,225 @@ impl ViewLayout {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MasonryStyle {
+    Editorial,
+    Justified,
+    Compact,
+    Gallery,
+    Polaroid,
+    Ribbon,
+    Spotlight,
+    Staggered,
+    Minimal,
+    Mosaic,
+}
+
+impl MasonryStyle {
+    pub const ALL: [Self; 10] = [
+        Self::Editorial,
+        Self::Justified,
+        Self::Compact,
+        Self::Gallery,
+        Self::Polaroid,
+        Self::Ribbon,
+        Self::Spotlight,
+        Self::Staggered,
+        Self::Minimal,
+        Self::Mosaic,
+    ];
+
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Editorial => "editorial",
+            Self::Justified => "justified",
+            Self::Compact => "compact",
+            Self::Gallery => "gallery",
+            Self::Polaroid => "polaroid",
+            Self::Ribbon => "ribbon",
+            Self::Spotlight => "spotlight",
+            Self::Staggered => "staggered",
+            Self::Minimal => "minimal",
+            Self::Mosaic => "mosaic",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "justified" => Self::Justified,
+            "compact" => Self::Compact,
+            "gallery" => Self::Gallery,
+            "polaroid" => Self::Polaroid,
+            "ribbon" => Self::Ribbon,
+            "spotlight" => Self::Spotlight,
+            "staggered" => Self::Staggered,
+            "minimal" => Self::Minimal,
+            "mosaic" => Self::Mosaic,
+            _ => Self::Editorial,
+        }
+    }
+
+    pub fn label(self, fr: bool) -> &'static str {
+        match (self, fr) {
+            (Self::Editorial, true) => "Éditorial",
+            (Self::Editorial, false) => "Editorial",
+            (Self::Justified, true) => "Flex Justifié",
+            (Self::Justified, false) => "Justified Flex",
+            (Self::Compact, true) => "Mur Compact",
+            (Self::Compact, false) => "Compact Wall",
+            (Self::Gallery, true) => "Cadre Galerie",
+            (Self::Gallery, false) => "Gallery Frame",
+            (Self::Polaroid, true) => "Pile Polaroid",
+            (Self::Polaroid, false) => "Polaroid Stack",
+            (Self::Ribbon, true) => "Ruban Large",
+            (Self::Ribbon, false) => "Wide Ribbon",
+            (Self::Spotlight, true) => "Mise en Avant",
+            (Self::Spotlight, false) => "Spotlight Hero",
+            (Self::Staggered, true) => "Vague Décalée",
+            (Self::Staggered, false) => "Staggered Wave",
+            (Self::Minimal, true) => "Sans Bordure",
+            (Self::Minimal, false) => "Borderless",
+            (Self::Mosaic, true) => "Mosaïque Mix",
+            (Self::Mosaic, false) => "Mosaic Mix",
+        }
+    }
+
+    pub fn gap(self) -> f32 {
+        match self {
+            Self::Editorial => 16.0,
+            Self::Justified => 10.0,
+            Self::Compact => 6.0,
+            Self::Gallery => 22.0,
+            Self::Polaroid => 18.0,
+            Self::Ribbon => 12.0,
+            Self::Spotlight => 14.0,
+            Self::Staggered => 16.0,
+            Self::Minimal => 4.0,
+            Self::Mosaic => 10.0,
+        }
+    }
+
+    pub fn card_pad(self) -> f32 {
+        match self {
+            Self::Gallery => 10.0,
+            Self::Polaroid => 8.0,
+            _ => 0.0,
+        }
+    }
+
+    pub fn width_for(self, base_w: f32, idx: usize) -> f32 {
+        let mult = match self {
+            Self::Editorial => [1.14, 0.94, 1.0, 1.24, 0.92][idx % 5],
+            Self::Justified => [1.22, 0.88, 1.06, 1.32, 0.96][idx % 5],
+            Self::Compact => 0.78,
+            Self::Gallery => 1.12,
+            Self::Polaroid => 0.96,
+            Self::Ribbon => {
+                if idx.is_multiple_of(3) {
+                    1.65
+                } else {
+                    1.28
+                }
+            }
+            Self::Spotlight => {
+                if idx == 0 {
+                    1.92
+                } else {
+                    0.96
+                }
+            }
+            Self::Staggered => 0.98,
+            Self::Minimal => 0.92,
+            Self::Mosaic => [1.46, 0.82, 0.98, 0.86, 1.38, 0.94][idx % 6],
+        };
+        (base_w * mult).max(156.0)
+    }
+
+    pub fn height_for(self, base_h: f32, idx: usize) -> f32 {
+        match self {
+            Self::Ribbon => (base_h * 0.68).max(110.0),
+            Self::Spotlight if idx == 0 => base_h * 1.28,
+            Self::Mosaic => base_h * [0.95, 1.28, 1.02, 1.2, 0.88, 1.05][idx % 6],
+            Self::Compact => base_h * 0.82,
+            _ => base_h,
+        }
+    }
+
+    pub fn preview_bars(self) -> &'static [(f32, f32)] {
+        match self {
+            Self::Editorial => &[
+                (28.0, 18.0),
+                (28.0, 12.0),
+                (28.0, 16.0),
+                (44.0, 12.0),
+                (44.0, 14.0),
+            ],
+            Self::Justified => &[
+                (36.0, 14.0),
+                (24.0, 14.0),
+                (26.0, 14.0),
+                (50.0, 14.0),
+                (38.0, 14.0),
+            ],
+            Self::Compact => &[
+                (20.0, 14.0),
+                (20.0, 10.0),
+                (20.0, 14.0),
+                (20.0, 12.0),
+                (20.0, 12.0),
+                (20.0, 12.0),
+                (20.0, 12.0),
+                (20.0, 12.0),
+            ],
+            Self::Gallery => &[(42.0, 15.0), (42.0, 15.0), (42.0, 15.0), (42.0, 15.0)],
+            Self::Polaroid => &[
+                (27.0, 17.0),
+                (27.0, 17.0),
+                (27.0, 17.0),
+                (27.0, 13.0),
+                (27.0, 13.0),
+            ],
+            Self::Ribbon => &[
+                (44.0, 11.0),
+                (44.0, 11.0),
+                (92.0, 10.0),
+                (44.0, 10.0),
+                (44.0, 10.0),
+            ],
+            Self::Spotlight => &[
+                (58.0, 18.0),
+                (32.0, 18.0),
+                (28.0, 12.0),
+                (28.0, 12.0),
+                (28.0, 12.0),
+            ],
+            Self::Staggered => &[
+                (28.0, 16.0),
+                (28.0, 12.0),
+                (28.0, 16.0),
+                (28.0, 12.0),
+                (28.0, 16.0),
+                (28.0, 12.0),
+            ],
+            Self::Minimal => &[
+                (29.0, 15.0),
+                (29.0, 15.0),
+                (29.0, 15.0),
+                (46.0, 15.0),
+                (46.0, 15.0),
+            ],
+            Self::Mosaic => &[
+                (48.0, 14.0),
+                (20.0, 14.0),
+                (18.0, 14.0),
+                (22.0, 14.0),
+                (44.0, 14.0),
+                (20.0, 14.0),
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TileSize {
     Compact,
     Normal,

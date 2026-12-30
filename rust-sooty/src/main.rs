@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod analyzer;
 mod audio_synth;
 mod crypto;
 mod eagle;
@@ -15,30 +16,60 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ColorSpace, Context, FocusHandle,
-    Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PathBuilder, Result as GpuiResult, Rgba, SharedString, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, canvas, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, size, svg,
+    AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ColorSpace, Context,
+    ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Result as GpuiResult, Rgba,
+    SharedString, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, canvas, div, img, linear_color_stop, linear_gradient, point,
+    prelude::*, px, rgb, rgba, size, svg,
 };
 
+use analyzer::{FileAnalysisReportItem, analyze_dropped_paths};
 use audio_synth::NativeAudioPlayer;
 use eagle::{pick_eagle_folder_native, sample_eagle_assets, scan_eagle_library_dir};
 use mesh3d::{build_amphora_faces, build_rgb_histogram, build_spectrum_64};
 use models::{
     AUDIO_SPECTRUM, AssetKind, CSV_PREVIEW_ROWS, CardAspect, CropMode, EbookTheme, FONT_GLYPHS,
-    FolderItem, FormatFilter, LibraryAsset, ModalKind, Model3dMode, NavSection, Palette,
-    PluginItem, ROTATING_PHRASES_EN, ROTATING_PHRASES_FR, RenameMode, SEARCH_SYNTAX_EXAMPLES,
-    ScopeFilter, SettingsTab, SmartFolderItem, SortMode, SpectrumMode, TileSize, ViewLayout,
-    apply_rename_rule, best_color_distance, build_media_specs, format_matches, format_size,
-    format_time, format_total_duration, matches_color, matches_query, seed_assets, seed_folders,
-    seed_plugins, seed_smart_folders,
+    FolderItem, FormatFilter, LibraryAsset, MasonryStyle, ModalKind, Model3dMode, NavSection,
+    Palette, PluginItem, ROTATING_PHRASES_EN, ROTATING_PHRASES_FR, RenameMode,
+    SEARCH_SYNTAX_EXAMPLES, ScopeFilter, SettingsTab, SmartFolderItem, SortMode, SpectrumMode,
+    TileSize, ViewLayout, apply_rename_rule, best_color_distance, build_media_specs,
+    format_matches, format_size, format_time, format_total_duration, matches_color, matches_query,
+    seed_assets, seed_folders, seed_plugins, seed_smart_folders,
 };
 use settings::{PersistedSettings, load_settings, save_settings};
 use themes::{
     COLOR_FILTER_PRESETS, COLOR_THEMES, PlasmaStyle, ThemeFamily, TransparencyPreset, get_theme,
     tint_hex, with_alpha,
 };
+
+#[derive(Clone)]
+struct CardDragPayload {
+    ids: Vec<String>,
+    label: String,
+    accent: u32,
+    accent_fg: u32,
+}
+
+struct DraggedCardPreview {
+    label: String,
+    accent: u32,
+    accent_fg: u32,
+}
+
+impl Render for DraggedCardPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.0))
+            .py(px(7.0))
+            .rounded_md()
+            .bg(rgb(self.accent))
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(self.accent_fg))
+            .child(self.label.clone())
+    }
+}
 
 struct EmbeddedAssets;
 
@@ -191,6 +222,9 @@ struct SootyApp {
     scope: ScopeFilter,
     format_filter: FormatFilter,
     layout: ViewLayout,
+    masonry_style: MasonryStyle,
+    custom_order: Vec<String>,
+    analysis_report: Vec<FileAnalysisReportItem>,
     tile_size: TileSize,
     card_aspect: CardAspect,
     show_captions: bool,
@@ -304,6 +338,9 @@ impl SootyApp {
             scope: ScopeFilter::All,
             format_filter: FormatFilter::All,
             layout: ViewLayout::from_id(&saved.layout),
+            masonry_style: MasonryStyle::from_id(&saved.masonry_style),
+            custom_order: saved.asset_order,
+            analysis_report: Vec::new(),
             tile_size: TileSize::from_id(&saved.tile_size),
             card_aspect: CardAspect::from_id(&saved.card_aspect),
             show_captions: saved.show_captions,
@@ -403,6 +440,8 @@ impl SootyApp {
             plasma_paused: self.plasma_paused,
             transparency_preset: self.transparency_preset.as_id().to_string(),
             layout: self.layout.as_id().to_string(),
+            masonry_style: self.masonry_style.as_id().to_string(),
+            asset_order: self.custom_order.clone(),
             tile_size: self.tile_size.as_id().to_string(),
             card_aspect: self.card_aspect.as_id().to_string(),
             sort_mode: self.sort_mode.as_id().to_string(),
@@ -492,26 +531,26 @@ impl SootyApp {
         let [c1, c2, c3, c4] = stops;
         let accent = p.accent;
         let base_hex = if dark {
-            tint_hex(0x0B0E12, c4, 0.42 * intensity)
+            tint_hex(0x090C10, c4, 0.62 * intensity)
         } else {
-            tint_hex(0xF6F3EC, c4, 0.46 * intensity)
+            tint_hex(0xF5F1E8, c4, 0.66 * intensity)
         };
         let base_alpha = match self.transparency_preset {
-            TransparencyPreset::Solid => 0xEE,
-            TransparencyPreset::Frosted => 0xCC,
-            TransparencyPreset::Crystal => 0x9E,
-            TransparencyPreset::Clear => 0x70,
+            TransparencyPreset::Solid => 0xF8,
+            TransparencyPreset::Frosted => 0xDA,
+            TransparencyPreset::Crystal => 0xB2,
+            TransparencyPreset::Clear => 0x86,
         };
         let glow_scale = intensity
             * match self.transparency_preset {
-                TransparencyPreset::Solid => 0.78,
-                TransparencyPreset::Frosted => 0.94,
+                TransparencyPreset::Solid => 0.90,
+                TransparencyPreset::Frosted => 1.0,
                 TransparencyPreset::Crystal => 1.0,
                 TransparencyPreset::Clear => 1.0,
             };
-        let wash_a = (glow_scale * if dark { 188.0 } else { 172.0 }).round() as u32;
-        let wash_b = (glow_scale * if dark { 132.0 } else { 118.0 }).round() as u32;
-        let wash_c = (glow_scale * if dark { 92.0 } else { 78.0 }).round() as u32;
+        let wash_a = (glow_scale * if dark { 232.0 } else { 216.0 }).round() as u32;
+        let wash_b = (glow_scale * if dark { 176.0 } else { 158.0 }).round() as u32;
+        let wash_c = (glow_scale * if dark { 132.0 } else { 112.0 }).round() as u32;
         let angle_a = (135.0 + phase.sin() * 24.0).rem_euclid(360.0);
         let angle_b = (225.0 + (phase * 0.65).cos() * 28.0).rem_euclid(360.0);
         let angle_c = (315.0 + (phase * 0.42).sin() * 32.0).rem_euclid(360.0);
@@ -551,7 +590,7 @@ impl SootyApp {
                 let w = f32::from(bounds.size.width).max(64.0);
                 let h = f32::from(bounds.size.height).max(64.0);
 
-                // 28 concentric ultra-fine Gaussian-feathered rings for silky radial blooms
+                // 34 concentric ultra-fine Gaussian-feathered rings for dense, silky radial blooms
                 let paint_orb = |win: &mut Window,
                                  cx_f: f32,
                                  cy_f: f32,
@@ -563,13 +602,13 @@ impl SootyApp {
                     let cy_p = oy + h * cy_f;
                     let rx_p = w * rx_f;
                     let ry_p = h * ry_f;
-                    let layers = 28usize;
+                    let layers = 34usize;
                     for i in 0..layers {
                         let t = i as f32 / (layers - 1) as f32;
                         let scale = 1.0 - t * 0.90;
-                        let bell = 0.25 + 1.55 * (1.0 - (1.0 - t) * (1.0 - t));
+                        let bell = 0.34 + 1.65 * (1.0 - (1.0 - t) * (1.0 - t));
                         let a_f = (peak * glow_scale / layers as f32) * bell * 255.0;
-                        let a = a_f.round().clamp(1.0, 56.0) as u32;
+                        let a = a_f.round().clamp(1.0, 64.0) as u32;
                         if a >= 1 {
                             fill_ellipse(win, cx_p, cy_p, rx_p * scale, ry_p * scale, col, a);
                         }
@@ -581,11 +620,11 @@ impl SootyApp {
                         let d1 = phase.sin() * 0.08;
                         let d2 = (phase * 0.72 + 1.4).cos() * 0.07;
                         let d3 = (phase * 0.54 + 2.6).sin() * 0.09;
-                        paint_orb(window, 0.16 + d1, 0.20 + d2, 0.54, 0.48, c1, 0.92);
-                        paint_orb(window, 0.82 - d2, 0.28 + d3, 0.52, 0.44, c2, 0.84);
-                        paint_orb(window, 0.48 + d3, 0.86 - d1, 0.62, 0.46, c3, 0.78);
-                        paint_orb(window, 0.22 - d3, 0.76 + d2, 0.46, 0.40, c4, 0.64);
-                        paint_orb(window, 0.86 - d1, 0.82 - d2, 0.42, 0.42, accent, 0.56);
+                        paint_orb(window, 0.16 + d1, 0.20 + d2, 0.58, 0.52, c1, 0.98);
+                        paint_orb(window, 0.82 - d2, 0.28 + d3, 0.56, 0.48, c2, 0.94);
+                        paint_orb(window, 0.48 + d3, 0.86 - d1, 0.66, 0.50, c3, 0.88);
+                        paint_orb(window, 0.22 - d3, 0.76 + d2, 0.50, 0.44, c4, 0.78);
+                        paint_orb(window, 0.86 - d1, 0.82 - d2, 0.48, 0.46, accent, 0.70);
                     }
                     PlasmaStyle::Drift => {
                         let a = phase * 0.65;
@@ -593,50 +632,50 @@ impl SootyApp {
                             window,
                             0.24 + a.cos() * 0.16,
                             0.32 + a.sin() * 0.14,
-                            0.46,
                             0.52,
+                            0.56,
                             c1,
-                            0.88,
+                            0.96,
                         );
                         paint_orb(
                             window,
                             0.74 + (a + 2.1).cos() * 0.16,
                             0.64 + (a + 2.1).sin() * 0.14,
-                            0.50,
-                            0.48,
+                            0.54,
+                            0.52,
                             c2,
-                            0.80,
+                            0.90,
                         );
                         paint_orb(
                             window,
                             0.50 + (a + 4.2).cos() * 0.14,
                             0.20 + (a + 4.2).sin() * 0.12,
-                            0.42,
-                            0.38,
+                            0.48,
+                            0.44,
                             c3,
-                            0.72,
+                            0.84,
                         );
                         paint_orb(
                             window,
                             0.78 + (a + 1.0).sin() * 0.12,
                             0.22 + (a + 1.0).cos() * 0.12,
-                            0.36,
-                            0.36,
+                            0.42,
+                            0.42,
                             accent,
-                            0.58,
+                            0.72,
                         );
                     }
                     PlasmaStyle::Prism => {
                         let rot = phase * 0.45;
                         let cx_m = ox + w * 0.52;
                         let cy_m = oy + h * 0.48;
-                        let radius = w.max(h) * 0.92;
+                        let radius = w.max(h) * 0.96;
                         let rays = [
-                            (0.0_f32, c1, 0.34_f32),
-                            (1.25, c2, 0.30),
-                            (2.55, c3, 0.28),
-                            (3.85, c4, 0.26),
-                            (5.05, accent, 0.24),
+                            (0.0_f32, c1, 0.48_f32),
+                            (1.25, c2, 0.44),
+                            (2.55, c3, 0.42),
+                            (3.85, c4, 0.38),
+                            (5.05, accent, 0.34),
                         ];
                         for (offset, col, peak) in rays {
                             for sub in 0..8 {
@@ -663,9 +702,9 @@ impl SootyApp {
                                 }
                             }
                         }
-                        paint_orb(window, 0.52, 0.48, 0.42, 0.42, accent, 0.54);
-                        paint_orb(window, 0.26, 0.24, 0.40, 0.40, c2, 0.48);
-                        paint_orb(window, 0.78, 0.76, 0.40, 0.40, c3, 0.48);
+                        paint_orb(window, 0.52, 0.48, 0.46, 0.46, accent, 0.68);
+                        paint_orb(window, 0.26, 0.24, 0.44, 0.44, c2, 0.62);
+                        paint_orb(window, 0.78, 0.76, 0.44, 0.44, c3, 0.62);
                     }
                 }
             },
@@ -1049,7 +1088,92 @@ impl SootyApp {
             SortMode::Name => items.sort_by_key(|a| a.name.to_ascii_lowercase()),
             SortMode::Color => items.sort_by_key(|a| best_color_distance(a, target_col)),
         }
+        if self.layout == ViewLayout::Masonry && !self.custom_order.is_empty() {
+            let mut rank: HashMap<&str, usize> = HashMap::new();
+            for (i, id) in self.custom_order.iter().enumerate() {
+                rank.insert(id.as_str(), i);
+            }
+            items.sort_by_key(|a| rank.get(a.id.as_str()).copied().unwrap_or(usize::MAX));
+        }
         items
+    }
+
+    fn handle_dropped_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let existing: HashSet<String> = self.assets.iter().map(|a| a.sha256_tag.clone()).collect();
+        let res = analyze_dropped_paths(paths, &existing, self.import_seq);
+        if res.assets.is_empty() {
+            return;
+        }
+        self.import_seq = self.import_seq.saturating_add(res.assets.len() as u32);
+        let first_id = res.assets[0].id.clone();
+        let count = res.assets.len();
+        let dups = res.report.iter().filter(|r| r.is_duplicate).count();
+        for asset in res.assets.into_iter().rev() {
+            self.assets.insert(0, asset);
+        }
+        self.analysis_report = res.report;
+        self.selected_asset_id = Some(first_id);
+        self.show_theme_drawer = false;
+        self.nav = NavSection::Library;
+        self.toast = Some(if self.is_fr {
+            if dups > 0 {
+                format!("{count} fichier(s) analysé(s) · {dups} doublon(s)")
+            } else {
+                format!("{count} fichier(s) analysé(s)")
+            }
+        } else if dups > 0 {
+            format!("{count} file(s) analyzed · {dups} duplicate(s)")
+        } else {
+            format!("{count} file(s) analyzed")
+        });
+        cx.notify();
+    }
+
+    fn reorder_assets(&mut self, moving: &[String], target_id: &str) {
+        if moving.is_empty() || moving.iter().any(|id| id == target_id) {
+            return;
+        }
+        let current_ids: Vec<String> = self.filtered_assets().into_iter().map(|a| a.id).collect();
+        let moving_set: HashSet<&str> = moving.iter().map(String::as_str).collect();
+        let ordered_moving: Vec<String> = current_ids
+            .iter()
+            .filter(|id| moving_set.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if ordered_moving.is_empty() {
+            return;
+        }
+        let remaining: Vec<String> = current_ids
+            .into_iter()
+            .filter(|id| !moving_set.contains(id.as_str()))
+            .collect();
+        let Some(pos) = remaining.iter().position(|id| id == target_id) else {
+            return;
+        };
+        let mut next: Vec<String> = Vec::with_capacity(self.assets.len());
+        next.extend_from_slice(&remaining[..pos]);
+        next.extend(ordered_moving.iter().cloned());
+        next.extend_from_slice(&remaining[pos..]);
+        let seen: HashSet<String> = next.iter().cloned().collect();
+        for a in &self.assets {
+            if !seen.contains(&a.id) {
+                next.push(a.id.clone());
+            }
+        }
+        self.custom_order = next;
+        self.persist_settings();
+        let moved_n = ordered_moving.len();
+        self.toast = Some(if self.is_fr {
+            if moved_n > 1 {
+                format!("{moved_n} cartes déplacées ensemble")
+            } else {
+                "Carte déplacée".to_string()
+            }
+        } else if moved_n > 1 {
+            format!("Moved {moved_n} cards together")
+        } else {
+            "Card moved".to_string()
+        });
     }
 
     fn clear_filters(&mut self) {
@@ -3375,14 +3499,28 @@ impl SootyApp {
             .into_any_element()
     }
 
-    fn render_card(&self, asset: &LibraryAsset, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_card(
+        &self,
+        asset: &LibraryAsset,
+        p: &Palette,
+        masonry_idx: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let is_selected = self.selected_asset_id.as_deref() == Some(asset.id.as_str());
         let is_checked = self.selected_ids.contains(&asset.id);
         let is_dup = self.is_duplicate(asset);
         let stack_cnt = self.stack_count(asset.stack_id);
         let asset_id = asset.id.clone();
-        let card_w = self.reactive_card_width();
-        let preview_h = self.card_height_for(asset);
+        let base_w = self.reactive_card_width();
+        let base_h = self.card_height_for(asset);
+        let (card_w, preview_h, card_pad) = match masonry_idx {
+            Some(idx) => (
+                self.masonry_style.width_for(base_w, idx),
+                self.masonry_style.height_for(base_h, idx),
+                self.masonry_style.card_pad(),
+            ),
+            None => (base_w, base_h, 0.0),
+        };
         let is_contact = self.layout == ViewLayout::Contact;
         let has_footer = !is_contact
             && (self.show_captions || self.show_meta || (self.show_tags && !asset.tags.is_empty()));
@@ -3469,12 +3607,30 @@ impl SootyApp {
         let check_target = asset.id.clone();
         let lb_target = asset.id.clone();
 
+        let drop_target_id = asset.id.clone();
+        let drag_ids = if is_checked && self.selected_ids.len() > 1 {
+            self.selected_ids.iter().cloned().collect::<Vec<_>>()
+        } else {
+            vec![asset.id.clone()]
+        };
+        let drag_label = if drag_ids.len() > 1 {
+            if self.is_fr {
+                format!("{} cartes", drag_ids.len())
+            } else {
+                format!("{} cards", drag_ids.len())
+            }
+        } else {
+            asset.name.clone()
+        };
+        let inner_w = (card_w - card_pad * 2.0).max(120.0);
+
         let mut card = div()
             .id(card_id)
             .relative()
             .flex()
             .flex_col()
             .w(px(card_w))
+            .p(px(card_pad))
             .rounded_lg()
             .border_1()
             .border_color(rgb(if is_selected || is_checked {
@@ -3496,7 +3652,30 @@ impl SootyApp {
                 }
                 cx.notify();
             }))
-            .child(self.render_asset_preview(asset, p, card_w, preview_h, "card", false, cx));
+            .child(self.render_asset_preview(asset, p, inner_w, preview_h, "card", false, cx));
+
+        if masonry_idx.is_some() {
+            let payload = CardDragPayload {
+                ids: drag_ids,
+                label: drag_label,
+                accent: p.accent,
+                accent_fg: p.accent_fg,
+            };
+            card = card
+                .on_drag(payload, |data, _pos, _window, cx| {
+                    cx.new(|_| DraggedCardPreview {
+                        label: data.label.clone(),
+                        accent: data.accent,
+                        accent_fg: data.accent_fg,
+                    })
+                })
+                .on_drop(
+                    cx.listener(move |this, dragged: &CardDragPayload, _window, cx| {
+                        this.reorder_assets(&dragged.ids, &drop_target_id);
+                        cx.notify();
+                    }),
+                );
+        }
 
         if has_footer {
             card = card.child(footer);
@@ -3742,7 +3921,7 @@ impl SootyApp {
             }
             let mut row = div().flex().flex_wrap().gap(px(12.0));
             for a in &group_items {
-                row = row.child(self.render_card(a, p, cx));
+                row = row.child(self.render_card(a, p, None, cx));
             }
             wrap = wrap.child(
                 div()
@@ -6758,7 +6937,63 @@ impl SootyApp {
             match self.layout {
                 ViewLayout::Table => self.render_table_view(&items, p, cx),
                 ViewLayout::Timeline => self.render_timeline_view(&items, p, cx),
-                ViewLayout::Grid | ViewLayout::Masonry | ViewLayout::Contact => {
+                ViewLayout::Masonry => {
+                    let gap = self.masonry_style.gap();
+                    let mut grid = div().flex().flex_wrap().items_start().gap(px(gap));
+                    for (idx, asset) in items.iter().enumerate() {
+                        grid = grid.child(self.render_card(asset, p, Some(idx), cx));
+                    }
+                    let mut wrap = div().flex().flex_col().gap(px(8.0)).child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(
+                                if fr {
+                                    format!(
+                                        "Masonry · {} — glissez une carte (ou plusieurs cochées) pour réorganiser",
+                                        self.masonry_style.label(true)
+                                    )
+                                } else {
+                                    format!(
+                                        "Masonry · {} — drag a card (or checked group) to reorder",
+                                        self.masonry_style.label(false)
+                                    )
+                                },
+                            ))
+                            .child(if !self.custom_order.is_empty() {
+                                div()
+                                    .id("reset-masonry-order")
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .bg(self.card_bg(p))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.custom_order.clear();
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }))
+                                    .child(if fr {
+                                        "Réinitialiser l’ordre"
+                                    } else {
+                                        "Reset order"
+                                    })
+                                    .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            }),
+                    );
+                    wrap = wrap.child(grid);
+                    wrap.into_any_element()
+                }
+                ViewLayout::Grid | ViewLayout::Contact => {
                     let gap = if self.layout == ViewLayout::Contact {
                         8.0
                     } else {
@@ -6766,7 +7001,7 @@ impl SootyApp {
                     };
                     let mut grid = div().flex().flex_wrap().items_start().gap(px(gap));
                     for asset in &items {
-                        grid = grid.child(self.render_card(asset, p, cx));
+                        grid = grid.child(self.render_card(asset, p, None, cx));
                     }
                     grid.into_any_element()
                 }
@@ -6784,6 +7019,109 @@ impl SootyApp {
             .px(px(if self.viewport_w < 980.0 { 14.0 } else { 22.0 }))
             .py(px(16.0))
             .gap(px(12.0));
+
+        if !self.analysis_report.is_empty() {
+            let dup_cnt = self
+                .analysis_report
+                .iter()
+                .filter(|r| r.is_duplicate)
+                .count();
+            let mut rows = div().flex().flex_wrap().gap(px(8.0));
+            for (i, item) in self.analysis_report.iter().enumerate() {
+                let target_id = item.asset_id.clone();
+                rows = rows.child(
+                    div()
+                        .id(("drop-rep", i))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .w(px(220.0))
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(if item.is_duplicate {
+                            p.warn
+                        } else {
+                            p.border
+                        }))
+                        .bg(self.card_bg(p))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected_asset_id = Some(target_id.clone());
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(p.fg))
+                                .child(item.name.clone()),
+                        )
+                        .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                            format!(
+                                "{} · {} · #{}{}",
+                                item.summary,
+                                format_size(item.size_kb),
+                                item.sha256_prefix,
+                                if item.is_duplicate { " · DUP" } else { "" }
+                            ),
+                        )),
+                );
+            }
+            main_scroll = main_scroll.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .p(px(12.0))
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(p.accent))
+                    .bg(self.card_bg(p))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(if fr {
+                                        format!(
+                                            "Analyse terminée · {} fichier(s) · {} doublon(s)",
+                                            self.analysis_report.len(),
+                                            dup_cnt
+                                        )
+                                    } else {
+                                        format!(
+                                            "Analysis complete · {} file(s) · {} duplicate(s)",
+                                            self.analysis_report.len(),
+                                            dup_cnt
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("dismiss-drop-report")
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded_md()
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.analysis_report.clear();
+                                        cx.notify();
+                                    }))
+                                    .child("✕"),
+                            ),
+                    )
+                    .child(rows),
+            );
+        }
 
         if self.show_search_help {
             main_scroll = main_scroll.child(self.render_search_help(p, cx));
@@ -8473,6 +8811,134 @@ impl SootyApp {
                                     .child(theme_grid),
                             ),
                     )
+                    .child({
+                        let mut style_grid = div().flex().flex_wrap().gap(px(8.0));
+                        for (i, st) in MasonryStyle::ALL.iter().enumerate() {
+                            let active = self.masonry_style == *st;
+                            let val = *st;
+                            let mut mini = div()
+                                .flex()
+                                .flex_wrap()
+                                .content_start()
+                                .gap(px(3.0))
+                                .w_full()
+                                .h(px(46.0))
+                                .p(px(6.0))
+                                .overflow_hidden()
+                                .border_b_1()
+                                .border_color(rgb(p.border))
+                                .bg(rgb(p.surface_alt));
+                            for (bw, bh) in st.preview_bars() {
+                                mini = mini.child(
+                                    div()
+                                        .w(px(*bw))
+                                        .h(px(*bh))
+                                        .rounded(px(2.0))
+                                        .bg(rgba(with_alpha(
+                                            if active { p.accent } else { p.muted },
+                                            if active { 0xD0 } else { 0x66 },
+                                        ))),
+                                );
+                            }
+                            style_grid = style_grid.child(
+                                div()
+                                    .id(("mstyle-card", i))
+                                    .flex()
+                                    .flex_col()
+                                    .w(px(142.0))
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(rgb(if active { p.accent } else { p.border }))
+                                    .bg(self.card_bg(p))
+                                    .overflow_hidden()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.masonry_style = val;
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }))
+                                    .child(mini)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .px(px(8.0))
+                                            .py(px(5.0))
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(p.fg))
+                                            .child(st.label(fr))
+                                            .child(if active { "✓" } else { "" }),
+                                    ),
+                            );
+                        }
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p(px(18.0))
+                            .gap(px(12.0))
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .bg(self.card_bg(p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(p.fg))
+                                                    .child(if fr {
+                                                        "Styles de disposition Masonry (10)"
+                                                    } else {
+                                                        "Masonry Layout Styles (10)"
+                                                    }),
+                                            )
+                                            .child(div().text_xs().text_color(rgb(p.muted)).child(
+                                                if fr {
+                                                    "Flexbox responsive avec cartes déplaçables individuellement ou en groupe."
+                                                } else {
+                                                    "Responsive Flexbox layout with draggable single or grouped cards."
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("open-masonry-preview")
+                                            .px(px(12.0))
+                                            .py(px(5.0))
+                                            .rounded_md()
+                                            .bg(rgb(p.accent))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(p.accent_fg))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.layout = ViewLayout::Masonry;
+                                                this.nav = NavSection::Library;
+                                                this.persist_settings();
+                                                cx.notify();
+                                            }))
+                                            .child(if fr {
+                                                "Voir en Masonry"
+                                            } else {
+                                                "Preview Masonry"
+                                            }),
+                                    ),
+                            )
+                            .child(style_grid)
+                    })
                     .into_any_element()
             }
             SettingsTab::AiMcp => div()
@@ -8730,11 +9196,18 @@ impl Render for SootyApp {
             NavSection::Settings => self.render_settings_view(&p, cx),
         };
 
+        let drop_accent = p.accent;
         let mut root = div()
             .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 this.handle_key_down(event, cx);
+            }))
+            .drag_over::<ExternalPaths>(move |style, _paths, _window, _cx| {
+                style.border_2().border_color(rgb(drop_accent))
+            })
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                this.handle_dropped_paths(paths.paths(), cx);
             }))
             .flex()
             .flex_row()
