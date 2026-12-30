@@ -7039,8 +7039,8 @@ impl SootyApp {
                                             .gap(px(8.0))
                                             .child({
                                                 let ext_id = a.id.clone();
-                                                let can_open = a.file_path.is_some()
-                                                    || a.source_url.is_some();
+                                                let can_open =
+                                                    a.file_path.is_some() || a.source_url.is_some();
                                                 if can_open {
                                                     div()
                                                         .id("lbx-open-ext")
