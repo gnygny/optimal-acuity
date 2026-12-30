@@ -1052,36 +1052,40 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
         </div>
       </div>
 
-      {/* Footer Trash Actions */}
+      {/* Footer Remove / Trash Actions */}
       <div className="flex items-center justify-between gap-2 border-t border-zinc-200 px-5 py-3 dark:border-zinc-800">
         {asset.trashed ? (
-          <>
-            <button
-              type="button"
-              onClick={() => onTrashToggle(asset.id)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {t.restore}
-            </button>
-            <button
-              type="button"
-              onClick={() => (confirmDelete ? onDeleteForever(asset.id) : setConfirmDelete(true))}
-              className="rounded-md px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-            >
-              {confirmDelete ? 'Confirmer suppression' : t.deleteForever}
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => onTrashToggle(asset.id)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {t.restore}
+          </button>
         ) : (
           <button
             type="button"
             onClick={() => onTrashToggle(asset.id)}
-            className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
+            className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t.moveToTrash}
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => (confirmDelete ? onDeleteForever(asset.id) : setConfirmDelete(true))}
+          className="rounded-md px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+        >
+          {confirmDelete
+            ? t.restore === 'Restaurer'
+              ? 'Confirmer · fichier conservé'
+              : 'Confirm · keep file'
+            : t.restore === 'Restaurer'
+              ? 'Supprimer de l’interface'
+              : 'Remove from app'}
+        </button>
       </div>
     </aside>
   );

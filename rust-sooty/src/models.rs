@@ -501,6 +501,28 @@ pub enum CropMode {
     SixteenNine,
 }
 
+impl CropMode {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Free => "free",
+            Self::Square => "square",
+            Self::FourThree => "4:3",
+            Self::SixteenNine => "16:9",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "free" => Self::Free,
+            "square" => Self::Square,
+            "4:3" => Self::FourThree,
+            "16:9" => Self::SixteenNine,
+            _ => Self::Off,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RenameMode {
     Number,
@@ -537,6 +559,38 @@ pub enum AssetKind {
 }
 
 impl AssetKind {
+    pub fn as_id(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Raw => "raw",
+            Self::Audio => "audio",
+            Self::Video => "video",
+            Self::Model3d => "model3d",
+            Self::Font => "font",
+            Self::Spreadsheet => "spreadsheet",
+            Self::Pdf => "pdf",
+            Self::Markdown => "markdown",
+            Self::Ebook => "ebook",
+            Self::Web => "web",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "raw" => Self::Raw,
+            "audio" => Self::Audio,
+            "video" => Self::Video,
+            "model3d" => Self::Model3d,
+            "font" => Self::Font,
+            "spreadsheet" => Self::Spreadsheet,
+            "pdf" => Self::Pdf,
+            "markdown" => Self::Markdown,
+            "ebook" => Self::Ebook,
+            "web" => Self::Web,
+            _ => Self::Image,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Image => "IMAGE",
@@ -666,6 +720,7 @@ pub struct LibraryAsset {
     pub ocr_text: &'static str,
     pub ai_desc: &'static str,
     pub image_path: Option<&'static str>,
+    pub file_path: Option<std::path::PathBuf>,
     #[allow(dead_code)]
     pub meta: &'static str,
     pub exif: Option<&'static str>,
@@ -959,6 +1014,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "paris sieste charbon bouquiniste mer en hiver",
             ai_desc: "markdown notes ideas paris winter sea draft",
             image_path: None,
+            file_path: None,
             meta: "3 versions · Markdown",
             exif: None,
             source_url: None,
@@ -1004,6 +1060,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "dusk by the sea misty coastline calm slate blue ocean warm amber horizon",
             image_path: Some("images/dusk_sea.jpg"),
+            file_path: None,
             meta: "Display P3 · 35mm",
             exif: Some("Leica M11 · ISO 400 · 1/125 · f/4 · 35mm"),
             source_url: Some(s("https://sooty.app/fr/")),
@@ -1043,6 +1100,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "celadon exhibition modernist form space atelier nord paris",
             ai_desc: "minimalist sage green swiss exhibition poster dark typography paris",
             image_path: Some("images/celadon_poster.jpg"),
+            file_path: None,
             meta: "A1 Offset mat 170g",
             exif: None,
             source_url: Some(s("https://ateliernord.example/celadon")),
@@ -1082,6 +1140,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "concrete museum pavilion skylight shaft daylight limestone floor",
             image_path: Some("images/raw_pavilion.jpg"),
+            file_path: None,
             meta: "14-bit CR3 · 24mm",
             exif: Some("Canon EOS R5 · ISO 200 · 1/250 · f/8 · 24mm"),
             source_url: None,
@@ -1121,6 +1180,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "ambient rain on tin roof stereo field recording loop",
             image_path: None,
+            file_path: None,
             meta: "0:29 · 48 kHz / 24-bit · 124 BPM",
             exif: None,
             source_url: None,
@@ -1160,6 +1220,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "variable sans serif font typography weights 200 800",
             image_path: None,
+            file_path: None,
             meta: "Weights 200–800 · OFL 1.1",
             exif: None,
             source_url: None,
@@ -1199,6 +1260,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "csv spreadsheet studio inventory catalogue budget table",
             image_path: None,
+            file_path: None,
             meta: "128 406 lignes indexées",
             exif: None,
             source_url: None,
@@ -1238,6 +1300,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "eucalyptus stems matte celadon bud vase honed travertine natural window light",
             image_path: Some("images/eucalyptus_vase.jpg"),
+            file_path: None,
             meta: "Adobe RGB · 80mm",
             exif: Some("Fujifilm GFX 100S · ISO 160 · 1/160 · f/5.6 · 80mm"),
             source_url: None,
@@ -1277,6 +1340,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "organic matte ivory stoneware vessel on dark slate plinth rim light",
             image_path: Some("images/stoneware_plinth.jpg"),
+            file_path: None,
             meta: "Grès mat non émaillé",
             exif: None,
             source_url: None,
@@ -1316,6 +1380,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "4k cliff tide timelapse ocean dusk coastline video",
             image_path: Some("images/dusk_sea.jpg"),
+            file_path: None,
             meta: "0:42 · 4K 60 fps · H.265",
             exif: None,
             source_url: None,
@@ -1355,6 +1420,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "dusk by the sea misty coastline calm slate blue ocean",
             image_path: Some("images/dusk_sea.jpg"),
+            file_path: None,
             meta: "Doublon SHA-256",
             exif: None,
             source_url: None,
@@ -1394,6 +1460,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "",
             ai_desc: "3d amphora ceramic photogrammetry scan mesh glb pbr",
             image_path: None,
+            file_path: None,
             meta: "2 081 664 faces · PBR / Clay / Normals",
             exif: None,
             source_url: None,
@@ -1433,6 +1500,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "line study contour drawing blind contour volume cross-contour lines",
             ai_desc: "pdf line study contour drawing sketchbook reference notes",
             image_path: None,
+            file_path: None,
             meta: "7 pages · Full-text indexed",
             exif: None,
             source_url: None,
@@ -1472,6 +1540,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "hokusai wave floating world",
             ai_desc: "epub book hokusai woodblock print wave blue",
             image_path: None,
+            file_path: None,
             meta: "26% · Serif / Sans",
             exif: None,
             source_url: None,
@@ -1511,6 +1580,7 @@ pub fn seed_assets() -> Vec<LibraryAsset> {
             ocr_text: "halden atelier oslo paris typographiques",
             ai_desc: "web bookmark halden design studio oslo paris typography",
             image_path: None,
+            file_path: None,
             meta: "Source URL preserved",
             exif: None,
             source_url: Some(s("https://halden.atelier")),

@@ -148,6 +148,13 @@ import {
   type UpdaterPrefs,
 } from './utils/updater';
 
+import {
+  buildCompactAssetsForStorage,
+  clearAssetsFromIdb,
+  loadAssetsFromIdb,
+  saveAssetsToIdb,
+} from './utils/assetStorage';
+
 const STORAGE_KEY_STATE = 'sooty_vault_state_v1';
 const STORAGE_KEY_ENVELOPE = 'sooty_vault_encrypted_v1';
 const STORAGE_KEY_PREFS = 'sooty_vault_prefs_v1';
@@ -278,9 +285,15 @@ function loadInitialState(): PersistedState {
       const parsed = JSON.parse(raw) as PersistedState;
       if (Array.isArray(parsed.assets) && Array.isArray(parsed.folders)) {
         // Blob URLs created in a previous session are invalid after reload
-        const cleaned = parsed.assets.map((a) =>
-          a.mediaUrl && a.mediaUrl.startsWith('blob:') ? { ...a, mediaUrl: undefined } : a
-        );
+        const cleaned = parsed.assets.map((a) => {
+          const mediaUrl =
+            a.mediaUrl && a.mediaUrl.startsWith('blob:') ? undefined : a.mediaUrl;
+          const previewUrl =
+            a.previewUrl && a.previewUrl.startsWith('blob:') ? undefined : a.previewUrl;
+          return mediaUrl !== a.mediaUrl || previewUrl !== a.previewUrl
+            ? { ...a, mediaUrl, previewUrl }
+            : a;
+        });
         return { ...parsed, assets: cleaned };
       }
     }
@@ -330,6 +343,7 @@ export default function App() {
   const [analyzingFiles, setAnalyzingFiles] = useState(false);
   const [analysisReport, setAnalysisReport] = useState<FileAnalysisEntry[]>([]);
   const fileDragDepthRef = useRef(0);
+  const idbHydratedRef = useRef(false);
   const [themeId, setThemeId] = useState<string>(initialPrefs.themeId);
   const [plasma, setPlasma] = useState<PlasmaSettings>(initialPrefs.plasma);
   const [transparency, setTransparency] = useState<TransparencySettings>(initialPrefs.transparency);
@@ -764,14 +778,70 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Rehydrate full assets (including large previews/data URLs) from IndexedDB on mount
+  useEffect(() => {
+    if (isLocked) {
+      idbHydratedRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    void loadAssetsFromIdb().then((stored) => {
+      if (cancelled) return;
+      if (stored && stored.assets.length > 0) {
+        setAssets((current) => {
+          const byId = new Map(stored.assets.map((a) => [a.id, a]));
+          const currentIds = new Set(current.map((a) => a.id));
+          // Keep current ordering and fill back any preview/media dropped by compact localStorage fallback
+          const merged = current.map((asset) => {
+            const full = byId.get(asset.id);
+            if (!full) return asset;
+            if (!asset.previewUrl && full.previewUrl) {
+              return {
+                ...asset,
+                previewUrl: full.previewUrl,
+                mediaUrl: asset.mediaUrl ?? full.mediaUrl,
+              };
+            }
+            if (!asset.mediaUrl && full.mediaUrl) {
+              return { ...asset, mediaUrl: full.mediaUrl };
+            }
+            return asset;
+          });
+          // Also restore any assets saved in IndexedDB that were lost from localStorage
+          const missing = stored.assets.filter((a) => !currentIds.has(a.id));
+          return missing.length > 0 ? [...missing, ...merged] : merged;
+        });
+      }
+      idbHydratedRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount when unlocked
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Persist plaintext only when unlocked and no active sealed lock screen is engaged
   useEffect(() => {
     if (isLocked) return;
+    if (idbHydratedRef.current) {
+      void saveAssetsToIdb(assets);
+    }
+    const state: PersistedState = { assets, folders, smartFolders, plugins, plans };
     try {
-      const state: PersistedState = { assets, folders, smartFolders, plugins, plans };
       localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(state));
     } catch {
-      // ignore quota issues for huge dropped images
+      try {
+        // Fallback: keep all added file records in localStorage without oversized inline previews;
+        // full-resolution previews remain persisted in IndexedDB.
+        const compact: PersistedState = {
+          ...state,
+          assets: buildCompactAssetsForStorage(assets),
+        };
+        localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(compact));
+      } catch {
+        // IndexedDB still stores the complete asset list and previews
+      }
     }
   }, [assets, folders, smartFolders, plugins, plans, isLocked]);
 
@@ -877,9 +947,17 @@ export default function App() {
     if (doomed?.mediaUrl && doomed.mediaUrl.startsWith('blob:')) {
       URL.revokeObjectURL(doomed.mediaUrl);
     }
+    setUndoSnapshot(assets);
     setAssets((prev) => prev.filter((a) => a.id !== id));
+    setCustomOrder((prev) => prev.filter((x) => x !== id));
+    setSelectedIds((prev) => prev.filter((x) => x !== id));
+    setAnalysisReport((prev) => prev.filter((entry) => entry.assetId !== id));
     if (selectedAssetId === id) setSelectedAssetId(null);
-    notify('Élément supprimé définitivement.');
+    notify(
+      locale === 'fr'
+        ? 'Retiré de l’interface — fichier conservé sur le disque.'
+        : 'Removed from interface — physical file kept.'
+    );
   };
 
   const handleCreateFolder = (e: React.FormEvent) => {
@@ -1119,6 +1197,7 @@ export default function App() {
     } catch {
       // ignore
     }
+    void clearAssetsFromIdb();
     setSelectedAssetId(null);
     setIsLocked(true);
     notify('Coffre chiffré (AES-256-GCM) et verrouillé.');
@@ -3059,13 +3138,19 @@ export default function App() {
           }}
           onCompare={() => setShowCompareModal(true)}
           onTrash={() => {
+            const removeSet = new Set(selectedIds);
             setUndoSnapshot(assets);
-            setAssets((prev) =>
-              prev.map((a) => (selectedIds.includes(a.id) ? { ...a, trashed: true } : a))
-            );
+            setAssets((prev) => prev.filter((a) => !removeSet.has(a.id)));
+            setCustomOrder((prev) => prev.filter((id) => !removeSet.has(id)));
+            setAnalysisReport((prev) => prev.filter((entry) => !removeSet.has(entry.assetId)));
+            if (selectedAssetId && removeSet.has(selectedAssetId)) setSelectedAssetId(null);
             setSelectedIds([]);
             setSelectMode(false);
-            notify(locale === 'fr' ? 'Éléments déplacés vers la corbeille.' : 'Moved to Trash.');
+            notify(
+              locale === 'fr'
+                ? 'Éléments retirés de l’interface — fichiers conservés sur le disque.'
+                : 'Removed from interface — physical files kept.'
+            );
           }}
         />
       )}

@@ -298,6 +298,7 @@ pub fn analyze_dropped_paths(
             ocr_text: "",
             ai_desc: "imported dropped file analyzed locally",
             image_path: None,
+            file_path: Some(path.clone()),
             meta: "Imported locally",
             exif: None,
             source_url: None,

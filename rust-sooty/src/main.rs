@@ -37,7 +37,10 @@ use models::{
     format_matches, format_size, format_time, format_total_duration, matches_color, matches_query,
     seed_assets, seed_folders, seed_plugins, seed_smart_folders,
 };
-use settings::{PersistedSettings, load_settings, save_settings};
+use settings::{
+    PersistedAsset, PersistedLibrary, PersistedSettings, load_library, load_settings, save_library,
+    save_settings,
+};
 use themes::{
     COLOR_FILTER_PRESETS, COLOR_THEMES, PlasmaStyle, ThemeFamily, TransparencyPreset, get_theme,
     tint_hex, with_alpha,
@@ -321,12 +324,115 @@ impl Focusable for SootyApp {
 impl Drop for SootyApp {
     fn drop(&mut self) {
         let _ = save_settings(&self.build_settings_snapshot());
+        let _ = save_library(&self.build_library_snapshot());
+    }
+}
+
+fn known_bundled_image(path: &str) -> Option<&'static str> {
+    match path {
+        "images/dusk_sea.jpg" => Some("images/dusk_sea.jpg"),
+        "images/stoneware_plinth.jpg" => Some("images/stoneware_plinth.jpg"),
+        "images/celadon_poster.jpg" => Some("images/celadon_poster.jpg"),
+        "images/eucalyptus_vase.jpg" => Some("images/eucalyptus_vase.jpg"),
+        "images/raw_pavilion.jpg" => Some("images/raw_pavilion.jpg"),
+        "images/cliff_timelapse.jpg" => Some("images/cliff_timelapse.jpg"),
+        _ => None,
+    }
+}
+
+fn asset_to_persisted(a: &LibraryAsset) -> PersistedAsset {
+    PersistedAsset {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        original_name: a.original_name.clone(),
+        ext: a.ext.clone(),
+        kind: a.kind.as_id().to_string(),
+        size_kb: a.size_kb,
+        rating: a.rating,
+        folder_idx: a.folder_idx,
+        trashed: a.trashed,
+        recent: a.recent,
+        age_days: a.age_days,
+        sha256_tag: a.sha256_tag.clone(),
+        dimensions: a.dimensions.clone(),
+        width: a.width,
+        height: a.height,
+        duration_sec: a.duration_sec,
+        bpm: a.bpm,
+        fps: a.fps,
+        faces_count: a.faces_count,
+        image_path: a.image_path.map(str::to_string),
+        file_path: a.file_path.clone(),
+        source_url: a.source_url.clone(),
+        tags: a.tags.clone(),
+        notes: a.notes.clone(),
+        stack_id: a.stack_id,
+        crop_mode: a.crop_mode.as_id().to_string(),
+        annotations: a.annotations,
+        markdown_body: a.markdown_body.clone(),
+        markdown_versions: a.markdown_versions.clone(),
+    }
+}
+
+fn persisted_to_asset(pa: PersistedAsset) -> LibraryAsset {
+    let image_path = pa.image_path.as_deref().and_then(known_bundled_image);
+    LibraryAsset {
+        id: pa.id,
+        name: pa.name,
+        original_name: pa.original_name,
+        ext: pa.ext,
+        kind: AssetKind::from_id(&pa.kind),
+        size_kb: pa.size_kb,
+        rating: pa.rating,
+        folder_idx: pa.folder_idx,
+        trashed: pa.trashed,
+        recent: pa.recent,
+        age_days: pa.age_days,
+        sha256_tag: pa.sha256_tag,
+        dimensions: pa.dimensions,
+        width: pa.width,
+        height: pa.height,
+        duration_sec: pa.duration_sec,
+        bpm: pa.bpm,
+        musical_key: None,
+        sample_rate: None,
+        channels: None,
+        codec: None,
+        fps: pa.fps,
+        faces_count: pa.faces_count,
+        ocr_text: "",
+        ai_desc: "",
+        image_path,
+        file_path: pa.file_path,
+        meta: "Local file",
+        exif: None,
+        source_url: pa.source_url,
+        tags: pa.tags,
+        notes: pa.notes,
+        stack_id: pa.stack_id,
+        crop_mode: CropMode::from_id(&pa.crop_mode),
+        annotations: pa.annotations,
+        markdown_body: pa.markdown_body,
+        markdown_versions: pa.markdown_versions,
+        palette: &[],
     }
 }
 
 impl SootyApp {
     fn new(cx: &mut Context<Self>) -> Self {
         let saved = load_settings();
+        let saved_lib = load_library();
+        let deleted_seeds: HashSet<String> = saved_lib.deleted_seed_ids.into_iter().collect();
+        let mut initial_assets: Vec<LibraryAsset> = saved_lib
+            .added_assets
+            .into_iter()
+            .map(persisted_to_asset)
+            .collect();
+        initial_assets.extend(
+            seed_assets()
+                .into_iter()
+                .filter(|a| !deleted_seeds.contains(&a.id)),
+        );
         let theme_id = get_theme(&saved.theme_id).id;
         let mut app = Self {
             focus_handle: cx.focus_handle(),
@@ -410,7 +516,7 @@ impl SootyApp {
             modal: ModalKind::None,
             rename_mode: RenameMode::Number,
             rename_counter: 1,
-            assets: seed_assets(),
+            assets: initial_assets,
             folders: seed_folders(),
             smart_folders: seed_smart_folders(),
             plugins: seed_plugins(),
@@ -419,7 +525,7 @@ impl SootyApp {
             local_ai_enabled: saved.local_ai_enabled,
             vault_status: None,
             vault_error: None,
-            import_seq: 1,
+            import_seq: saved_lib.import_seq.max(1),
         };
         if app.plasma_enabled && !app.plasma_paused {
             app.ensure_media_loop(cx);
@@ -473,6 +579,32 @@ impl SootyApp {
     fn persist_settings(&self) {
         if let Err(err) = save_settings(&self.build_settings_snapshot()) {
             tracing::warn!("Failed to persist settings: {err}");
+        }
+    }
+
+    fn build_library_snapshot(&self) -> PersistedLibrary {
+        let seed_ids: HashSet<String> = seed_assets().into_iter().map(|a| a.id).collect();
+        let current_ids: HashSet<&str> = self.assets.iter().map(|a| a.id.as_str()).collect();
+        let added_assets = self
+            .assets
+            .iter()
+            .filter(|a| !seed_ids.contains(&a.id))
+            .map(asset_to_persisted)
+            .collect();
+        let deleted_seed_ids = seed_ids
+            .into_iter()
+            .filter(|id| !current_ids.contains(id.as_str()))
+            .collect();
+        PersistedLibrary {
+            import_seq: self.import_seq.max(1),
+            added_assets,
+            deleted_seed_ids,
+        }
+    }
+
+    fn persist_library(&self) {
+        if let Err(err) = save_library(&self.build_library_snapshot()) {
+            tracing::warn!("Failed to persist library: {err}");
         }
     }
 
@@ -1111,6 +1243,7 @@ impl SootyApp {
         for asset in res.assets.into_iter().rev() {
             self.assets.insert(0, asset);
         }
+        self.persist_library();
         self.analysis_report = res.report;
         self.selected_asset_id = Some(first_id);
         self.show_theme_drawer = false;
@@ -2030,6 +2163,7 @@ impl SootyApp {
                                         ocr_text: "",
                                         ai_desc: "imported stoneware studio lighting",
                                         image_path: Some("images/stoneware_plinth.jpg"),
+                                        file_path: None,
                                         meta: "Import local · SHA-256",
                                         exif: None,
                                         source_url: None,
@@ -2043,6 +2177,7 @@ impl SootyApp {
                                         palette: &[(0x383B3D, 38), (0xD5CFC3, 31), (0x867A6E, 31)],
                                     },
                                 );
+                                this.persist_library();
                                 this.selected_asset_id = Some(id);
                                 this.set_toast(if this.is_fr {
                                     "Fichier importé et haché en SHA-256."
@@ -2443,13 +2578,48 @@ impl SootyApp {
     ) -> AnyElement {
         let preview: AnyElement = match asset.kind {
             AssetKind::Image | AssetKind::Raw => {
-                let path = asset.image_path.unwrap_or("images/dusk_sea.jpg");
                 let crop_inset = match asset.crop_mode {
                     CropMode::Off => 0.0,
                     CropMode::Free => 10.0,
                     CropMode::Square => 14.0,
                     CropMode::FourThree => 6.0,
                     CropMode::SixteenNine => 18.0,
+                };
+                let body: AnyElement = if let Some(fp) = &asset.file_path {
+                    img(fp.clone())
+                        .w_full()
+                        .h_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                } else if let Some(path) = asset.image_path {
+                    img(path)
+                        .w_full()
+                        .h_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.0))
+                        .size_full()
+                        .p(px(12.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(p.muted))
+                                .child(asset.ext.to_ascii_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(p.fg))
+                                .child(asset.name.clone()),
+                        )
+                        .into_any_element()
                 };
                 div()
                     .relative()
@@ -2458,13 +2628,16 @@ impl SootyApp {
                     .overflow_hidden()
                     .bg(rgb(p.surface_alt))
                     .p(px(crop_inset))
-                    .child(img(path).w_full().h_full().object_fit(ObjectFit::Cover))
+                    .child(body)
                     .into_any_element()
             }
             AssetKind::Video => {
-                let path = asset.image_path.unwrap_or("images/dusk_sea.jpg");
-                let dur = asset.duration_sec.unwrap_or(42.0);
-                let phase = (self.video_time_sec / dur).clamp(0.0, 1.0);
+                let dur = asset.duration_sec.unwrap_or(0.0);
+                let phase = if dur > 0.0 {
+                    (self.video_time_sec / dur).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let play = self.video_playing;
                 let t = self.video_time_sec;
                 let scale = if play {
@@ -2495,21 +2668,40 @@ impl SootyApp {
                             0xFFFFFF44
                         })));
                 }
+                let bg_media: AnyElement = if let Some(path) = asset.image_path {
+                    div()
+                        .absolute()
+                        .left(px(off_x))
+                        .top(px(off_y))
+                        .w(px(img_w))
+                        .h(px(img_h))
+                        .child(img(path).w_full().h_full().object_fit(ObjectFit::Cover))
+                        .into_any_element()
+                } else {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_start()
+                        .pt(px(22.0))
+                        .px(px(12.0))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgba(0xFFFFFFAA))
+                                .child(asset.name.clone()),
+                        )
+                        .into_any_element()
+                };
                 div()
                     .relative()
                     .w_full()
                     .h(px(height))
                     .overflow_hidden()
                     .bg(rgb(0x0B0E12))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(off_x))
-                            .top(px(off_y))
-                            .w(px(img_w))
-                            .h(px(img_h))
-                            .child(img(path).w_full().h_full().object_fit(ObjectFit::Cover)),
-                    )
+                    .child(bg_media)
                     .child(
                         div()
                             .absolute()
@@ -2588,9 +2780,18 @@ impl SootyApp {
                                     .child(format!(
                                         "{} / {}",
                                         format_time(self.video_time_sec),
-                                        format_time(dur)
+                                        if dur > 0.0 {
+                                            format_time(dur)
+                                        } else {
+                                            "—:—".to_string()
+                                        }
                                     ))
-                                    .child("4K 60fps"),
+                                    .child(
+                                        asset
+                                            .dimensions
+                                            .clone()
+                                            .unwrap_or_else(|| asset.ext.to_ascii_uppercase()),
+                                    ),
                             )
                             .child(bar_segs),
                     )
@@ -2723,7 +2924,10 @@ impl SootyApp {
                             .justify_between()
                             .text_size(px(10.0))
                             .text_color(rgb(0xA1A1AA))
-                            .child("2 081 664 faces")
+                            .child(match asset.faces_count {
+                                Some(n) => format!("{n} faces"),
+                                None => asset.ext.to_ascii_uppercase(),
+                            })
                             .child(if self.model3d_spin { "↻" } else { "3D" }),
                     )
                     .child(
@@ -2753,8 +2957,12 @@ impl SootyApp {
                         .justify_between()
                         .text_size(px(10.0))
                         .text_color(rgb(p.muted))
-                        .child("WOFF2")
-                        .child("200–800"),
+                        .child(asset.ext.to_ascii_uppercase())
+                        .child(if asset.id == "a-font-specimen" {
+                            "200–800"
+                        } else {
+                            "FONT"
+                        }),
                 )
                 .child(
                     div()
@@ -2785,23 +2993,45 @@ impl SootyApp {
                 )
                 .into_any_element(),
             AssetKind::Spreadsheet => {
+                let is_seed = asset.id == "a-csv-inventory";
                 let mut rows_col = div().flex().flex_col().gap(px(3.0)).flex_1();
-                for (c0, c1, c2, _c3) in CSV_PREVIEW_ROWS {
-                    rows_col = rows_col.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .pb(px(2.0))
-                            .border_b_1()
-                            .border_color(rgb(p.border))
-                            .text_size(px(9.5))
-                            .child(div().w(px(64.0)).text_color(rgb(p.fg)).child(*c0))
-                            .child(div().flex_1().text_color(rgb(p.muted)).child(*c1))
-                            .child(div().text_color(rgb(p.fg)).child(*c2)),
-                    );
+                if is_seed {
+                    for (c0, c1, c2, _c3) in CSV_PREVIEW_ROWS {
+                        rows_col = rows_col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .pb(px(2.0))
+                                .border_b_1()
+                                .border_color(rgb(p.border))
+                                .text_size(px(9.5))
+                                .child(div().w(px(64.0)).text_color(rgb(p.fg)).child(*c0))
+                                .child(div().flex_1().text_color(rgb(p.muted)).child(*c1))
+                                .child(div().text_color(rgb(p.fg)).child(*c2)),
+                        );
+                    }
+                } else {
+                    for line in asset
+                        .markdown_body
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .take(5)
+                    {
+                        let snippet: String = line.chars().take(42).collect();
+                        rows_col = rows_col.child(
+                            div()
+                                .pb(px(2.0))
+                                .border_b_1()
+                                .border_color(rgb(p.border))
+                                .text_size(px(9.5))
+                                .text_color(rgb(p.fg))
+                                .child(snippet),
+                        );
+                    }
                 }
+                let row_count = asset.markdown_body.lines().count();
                 div()
                     .flex()
                     .flex_col()
@@ -2821,138 +3051,172 @@ impl SootyApp {
                             .border_color(rgb(p.border))
                             .text_size(px(9.5))
                             .text_color(rgb(p.muted))
-                            .child("D406")
-                            .child("=SUM(D2:D405)"),
+                            .child(if is_seed {
+                                "D406".to_string()
+                            } else {
+                                asset.name.clone()
+                            })
+                            .child(if is_seed {
+                                "=SUM(D2:D405)".to_string()
+                            } else {
+                                asset.ext.to_ascii_uppercase()
+                            }),
                     )
                     .child(rows_col)
+                    .child(div().text_size(px(9.5)).text_color(rgb(p.muted)).child(
+                        if is_seed {
+                            "CSV · 128k rows".to_string()
+                        } else {
+                            format!("{} · {row_count} rows", asset.ext.to_ascii_uppercase())
+                        },
+                    ))
+                    .into_any_element()
+            }
+            AssetKind::Pdf => {
+                let is_seed = asset.id == "a-pdf-drawing";
+                let pdf_lbl = if is_seed { "PDF · 3 / 7" } else { "PDF" };
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .w_full()
+                    .h(px(height))
+                    .p(px(13.0))
+                    .bg(rgb(p.paper_bg))
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(px(10.0))
                             .text_color(rgb(p.muted))
-                            .child("CSV · 128k rows"),
+                            .child(pdf_lbl),
+                    )
+                    .child(if is_seed {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child("Line Study"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(3.0))
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(p.muted))
+                                    .child("Notes on")
+                                    .child(
+                                        div()
+                                            .px(px(4.0))
+                                            .rounded_md()
+                                            .bg(rgb(if self.pdf_highlight {
+                                                p.selected_bg
+                                            } else {
+                                                p.paper_bg
+                                            }))
+                                            .text_color(rgb(if self.pdf_highlight {
+                                                p.accent
+                                            } else {
+                                                p.muted
+                                            }))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child("contour"),
+                                    )
+                                    .child(
+                                        "drawing: follow the edge slowly, let the line describe form.",
+                                    ),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(asset.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(p.muted))
+                                    .child(format_size(asset.size_kb)),
+                            )
+                            .into_any_element()
+                    })
+                    .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                        if is_seed {
+                            "Full-text indexed".to_string()
+                        } else {
+                            asset.ext.to_ascii_uppercase()
+                        },
+                    ))
+                    .into_any_element()
+            }
+            AssetKind::Markdown => {
+                let mut lines = asset
+                    .markdown_body
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty());
+                let title: String = lines
+                    .next()
+                    .unwrap_or(asset.name.as_str())
+                    .chars()
+                    .take(36)
+                    .collect();
+                let mut body_col = div().flex().flex_col().gap(px(3.0)).child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(p.fg))
+                        .child(title),
+                );
+                for ln in lines.take(3) {
+                    let clip: String = ln.chars().take(42).collect();
+                    body_col = body_col.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(p.muted))
+                            .child(clip),
+                    );
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .w_full()
+                    .h(px(height))
+                    .p(px(13.0))
+                    .bg(rgb(p.surface_alt))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(asset.ext.to_ascii_uppercase())
+                            .child(format!("{} versions", asset.markdown_versions.len().max(1))),
+                    )
+                    .child(body_col)
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child("Press E to edit"),
                     )
                     .into_any_element()
             }
-            AssetKind::Pdf => div()
-                .flex()
-                .flex_col()
-                .justify_between()
-                .w_full()
-                .h(px(height))
-                .p(px(13.0))
-                .bg(rgb(p.paper_bg))
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child("PDF · 3 / 7"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(p.fg))
-                                .child("Line Study"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(3.0))
-                                .text_size(px(10.5))
-                                .text_color(rgb(p.muted))
-                                .child("Notes on")
-                                .child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded_md()
-                                        .bg(rgb(if self.pdf_highlight {
-                                            p.selected_bg
-                                        } else {
-                                            p.paper_bg
-                                        }))
-                                        .text_color(rgb(if self.pdf_highlight {
-                                            p.accent
-                                        } else {
-                                            p.muted
-                                        }))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child("contour"),
-                                )
-                                .child(
-                                    "drawing: follow the edge slowly, let the line describe form.",
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child("Full-text indexed"),
-                )
-                .into_any_element(),
-            AssetKind::Markdown => div()
-                .flex()
-                .flex_col()
-                .justify_between()
-                .w_full()
-                .h(px(height))
-                .p(px(13.0))
-                .bg(rgb(p.surface_alt))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child("MD")
-                        .child(format!("{} versions", asset.markdown_versions.len().max(1))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(p.fg))
-                                .child("# idées"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(rgb(p.muted))
-                                .child("- La sieste de Charbon"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(rgb(p.muted))
-                                .child("- L’enseigne du bouquiniste"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(rgb(p.muted))
-                                .child("- La mer en hiver"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child("Press E to edit"),
-                )
-                .into_any_element(),
             AssetKind::Ebook => {
+                let is_seed = asset.id == "a-epub-wave";
                 let (eb_bg, eb_fg, eb_muted) = match self.ebook_theme {
                     EbookTheme::Paper => (0xF4F1EA, 0x1C1B18, 0x6B675E),
                     EbookTheme::Sepia => (0xF2E7CF, 0x3B2E1E, 0x6E583D),
@@ -2973,8 +3237,16 @@ impl SootyApp {
                             .justify_between()
                             .text_size(px(10.0))
                             .text_color(rgb(eb_muted))
-                            .child("Floating World")
-                            .child("26%"),
+                            .child(if is_seed {
+                                "Floating World".to_string()
+                            } else {
+                                asset.ext.to_ascii_uppercase()
+                            })
+                            .child(if is_seed {
+                                "26%".to_string()
+                            } else {
+                                format_size(asset.size_kb)
+                            }),
                     )
                     .child(
                         div()
@@ -2986,63 +3258,104 @@ impl SootyApp {
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(eb_fg))
-                                    .child("The Wave"),
+                                    .child(if is_seed {
+                                        "The Wave".to_string()
+                                    } else {
+                                        asset.name.clone()
+                                    }),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(eb_muted))
-                                    .child("Hokusai was about seventy when he began the series."),
+                                    .child(if is_seed {
+                                        "Hokusai was about seventy when he began the series."
+                                            .to_string()
+                                    } else {
+                                        format!(
+                                            "{} · {}",
+                                            asset.ext.to_ascii_uppercase(),
+                                            format_size(asset.size_kb)
+                                        )
+                                    }),
                             ),
                     )
                     .child(
                         div()
                             .text_size(px(10.0))
                             .text_color(rgb(eb_muted))
-                            .child("EPUB · Serif / Sans"),
+                            .child(if is_seed {
+                                "EPUB · Serif / Sans".to_string()
+                            } else {
+                                asset.ext.to_ascii_uppercase()
+                            }),
                     )
                     .into_any_element()
             }
-            AssetKind::Web => div()
-                .flex()
-                .flex_col()
-                .justify_between()
-                .w_full()
-                .h(px(height))
-                .p(px(13.0))
-                .bg(rgb(p.surface_alt))
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child("halden.atelier"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(p.fg))
-                                .child("Halden, design studio — Oslo & Paris"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(rgb(p.muted))
-                                .child("Identités typographiques, catalogues de musée et objets."),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child("Source URL preserved"),
-                )
-                .into_any_element(),
+            AssetKind::Web => {
+                let is_seed = asset.id == "a-web-halden";
+                let url_label = asset
+                    .source_url
+                    .clone()
+                    .unwrap_or_else(|| asset.ext.to_ascii_uppercase());
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .w_full()
+                    .h(px(height))
+                    .p(px(13.0))
+                    .bg(rgb(p.surface_alt))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(if is_seed {
+                                "halden.atelier".to_string()
+                            } else {
+                                url_label
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(if is_seed {
+                                        "Halden, design studio — Oslo & Paris".to_string()
+                                    } else {
+                                        asset.name.clone()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(p.muted))
+                                    .child(if is_seed {
+                                        "Identités typographiques, catalogues de musée et objets."
+                                            .to_string()
+                                    } else {
+                                        format_size(asset.size_kb)
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(p.muted))
+                            .child(if asset.source_url.is_some() {
+                                "Source URL preserved"
+                            } else {
+                                "Local archive"
+                            }),
+                    )
+                    .into_any_element()
+            }
         };
 
         // Exact web-preview proportional 3px horizontal color bar along bottom edge
@@ -4075,15 +4388,29 @@ impl SootyApp {
             }
             bar = bar
                 .child(
-                    btn("batch-trash", if fr { "Corbeille" } else { "Trash" }, false).on_click(
+                    btn("batch-trash", if fr { "Retirer" } else { "Remove" }, false).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.push_undo();
-                            for a in &mut this.assets {
-                                if this.selected_ids.contains(&a.id) {
-                                    a.trashed = true;
-                                }
+                            let doomed = this.selected_ids.clone();
+                            this.assets.retain(|a| !doomed.contains(&a.id));
+                            this.custom_order.retain(|id| !doomed.contains(id));
+                            this.analysis_report.retain(|r| !doomed.contains(&r.asset_id));
+                            if this
+                                .selected_asset_id
+                                .as_ref()
+                                .is_some_and(|id| doomed.contains(id))
+                            {
+                                this.selected_asset_id = None;
                             }
                             this.selected_ids.clear();
+                            this.confirm_delete_id = None;
+                            this.persist_library();
+                            this.persist_settings();
+                            this.set_toast(if this.is_fr {
+                                "Retiré de l’interface — fichiers conservés sur le disque."
+                            } else {
+                                "Removed from interface — physical files kept."
+                            });
                             cx.notify();
                         }),
                     ),
@@ -6057,6 +6384,7 @@ impl SootyApp {
                             if let Some(a) = this.assets.iter_mut().find(|x| x.id == aid_tr) {
                                 a.trashed = !a.trashed;
                             }
+                            this.persist_library();
                             cx.notify();
                         }))
                         .child(if asset.trashed {
@@ -6067,7 +6395,7 @@ impl SootyApp {
                             "Trash"
                         }),
                 )
-                .child(if asset.trashed {
+                .child(
                     div()
                         .id("insp-del-forever")
                         .px(px(10.0))
@@ -6080,25 +6408,37 @@ impl SootyApp {
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.confirm_delete_id.as_deref() == Some(aid_del.as_str()) {
+                                this.push_undo();
                                 this.assets.retain(|x| x.id != aid_del);
+                                this.custom_order.retain(|id| id != &aid_del);
+                                this.selected_ids.remove(&aid_del);
+                                this.analysis_report.retain(|r| r.asset_id != aid_del);
+                                this.persist_library();
+                                this.persist_settings();
                                 this.selected_asset_id = None;
                                 this.confirm_delete_id = None;
+                                this.set_toast(if this.is_fr {
+                                    "Retiré de l’interface — fichier conservé sur le disque."
+                                } else {
+                                    "Removed from interface — physical file kept."
+                                });
                             } else {
                                 this.confirm_delete_id = Some(aid_del.clone());
                             }
                             cx.notify();
                         }))
                         .child(if is_confirm {
-                            if fr { "Confirmer" } else { "Confirm" }
+                            if fr {
+                                "Confirmer · conservé"
+                            } else {
+                                "Confirm · keep file"
+                            }
                         } else if fr {
                             "Supprimer"
                         } else {
-                            "Delete"
-                        })
-                        .into_any_element()
-                } else {
-                    div().into_any_element()
-                }),
+                            "Remove"
+                        }),
+                ),
         );
 
         panel.into_any_element()
@@ -6502,6 +6842,7 @@ impl SootyApp {
                                     ocr_text: "sooty web archive",
                                     ai_desc: "saved web bookmark reference",
                                     image_path: None,
+                                    file_path: None,
                                     meta: "Source URL preserved",
                                     exif: None,
                                     source_url: Some("https://sooty.app".to_string()),
@@ -6515,6 +6856,7 @@ impl SootyApp {
                                     palette: &[(0xE4E4E7, 58), (0x18181B, 42)],
                                 },
                             );
+                            this.persist_library();
                             this.modal = ModalKind::None;
                             cx.notify();
                         }))
@@ -6665,6 +7007,7 @@ impl SootyApp {
                                                         for item in imported.into_iter().rev() {
                                                             this.assets.insert(0, item);
                                                         }
+                                                        this.persist_library();
                                                         if let Some(id) = first_id {
                                                             this.selected_asset_id = Some(id);
                                                         }
@@ -6735,6 +7078,7 @@ impl SootyApp {
                                         for item in imported.into_iter().rev() {
                                             this.assets.insert(0, item);
                                         }
+                                        this.persist_library();
                                         if let Some(id) = first_id {
                                             this.selected_asset_id = Some(id);
                                         }
@@ -7251,6 +7595,7 @@ impl SootyApp {
                                             this.assets.retain(|a| {
                                                 a.trashed || seen.insert(a.sha256_tag.clone())
                                             });
+                                            this.persist_library();
                                             this.set_toast(if this.is_fr {
                                                 "Doublons fusionnés."
                                             } else {

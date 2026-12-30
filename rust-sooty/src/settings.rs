@@ -143,6 +143,126 @@ pub fn save_settings(settings: &PersistedSettings) -> Result<(), String> {
     fs::write(&path, json).map_err(|e| format!("Failed to write settings {}: {e}", path.display()))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedAsset {
+    pub id: String,
+    pub name: String,
+    pub original_name: String,
+    pub ext: String,
+    pub kind: String,
+    pub size_kb: u64,
+    pub rating: u8,
+    pub folder_idx: Option<usize>,
+    pub trashed: bool,
+    pub recent: bool,
+    pub age_days: u16,
+    pub sha256_tag: String,
+    pub dimensions: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_sec: Option<f32>,
+    pub bpm: Option<u16>,
+    pub fps: Option<u16>,
+    pub faces_count: Option<u32>,
+    pub image_path: Option<String>,
+    pub file_path: Option<PathBuf>,
+    pub source_url: Option<String>,
+    pub tags: Vec<String>,
+    pub notes: String,
+    pub stack_id: Option<u32>,
+    pub crop_mode: String,
+    pub annotations: u8,
+    pub markdown_body: String,
+    pub markdown_versions: Vec<String>,
+}
+
+impl Default for PersistedAsset {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            original_name: String::new(),
+            ext: String::new(),
+            kind: "image".to_string(),
+            size_kb: 0,
+            rating: 0,
+            folder_idx: None,
+            trashed: false,
+            recent: true,
+            age_days: 0,
+            sha256_tag: String::new(),
+            dimensions: None,
+            width: None,
+            height: None,
+            duration_sec: None,
+            bpm: None,
+            fps: None,
+            faces_count: None,
+            image_path: None,
+            file_path: None,
+            source_url: None,
+            tags: Vec::new(),
+            notes: String::new(),
+            stack_id: None,
+            crop_mode: "off".to_string(),
+            annotations: 0,
+            markdown_body: String::new(),
+            markdown_versions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedLibrary {
+    pub import_seq: u32,
+    pub added_assets: Vec<PersistedAsset>,
+    pub deleted_seed_ids: Vec<String>,
+}
+
+impl Default for PersistedLibrary {
+    fn default() -> Self {
+        Self {
+            import_seq: 1,
+            added_assets: Vec::new(),
+            deleted_seed_ids: Vec::new(),
+        }
+    }
+}
+
+pub fn library_path() -> Option<PathBuf> {
+    config_path().map(|p| p.with_file_name("library.json"))
+}
+
+pub fn load_library() -> PersistedLibrary {
+    let Some(path) = library_path() else {
+        return PersistedLibrary::default();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return PersistedLibrary::default();
+    };
+    serde_json::from_str::<PersistedLibrary>(&raw).unwrap_or_default()
+}
+
+pub fn save_library(lib: &PersistedLibrary) -> Result<(), String> {
+    let path = library_path().ok_or_else(|| "Unable to resolve config directory".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config dir {}: {e}", parent.display()))?;
+    }
+    let json = serde_json::to_string_pretty(lib)
+        .map_err(|e| format!("Failed to serialize library: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, &json).is_ok() {
+        if fs::rename(&tmp, &path).is_ok() {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    fs::write(&path, json).map_err(|e| format!("Failed to write library {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +305,34 @@ mod tests {
         assert_eq!(decoded.plasma_speed, 50);
         assert_eq!(decoded.masonry_style, "editorial");
         assert!(decoded.asset_order.is_empty());
+    }
+
+    #[test]
+    fn roundtrip_json_library() {
+        let orig = PersistedLibrary {
+            import_seq: 4,
+            added_assets: vec![PersistedAsset {
+                id: "drop-1".to_string(),
+                name: "sunset.png".to_string(),
+                original_name: "sunset.png".to_string(),
+                ext: "png".to_string(),
+                kind: "image".to_string(),
+                size_kb: 512,
+                file_path: Some(PathBuf::from("/tmp/sunset.png")),
+                tags: vec!["photo".to_string()],
+                ..Default::default()
+            }],
+            deleted_seed_ids: vec!["a-dusk-sea-dup".to_string()],
+        };
+        let encoded = serde_json::to_string(&orig).expect("serialize library");
+        let decoded: PersistedLibrary = serde_json::from_str(&encoded).expect("deserialize");
+        assert_eq!(decoded.import_seq, 4);
+        assert_eq!(decoded.added_assets.len(), 1);
+        assert_eq!(decoded.added_assets[0].name, "sunset.png");
+        assert_eq!(
+            decoded.added_assets[0].file_path,
+            Some(PathBuf::from("/tmp/sunset.png"))
+        );
+        assert_eq!(decoded.deleted_seed_ids, vec!["a-dusk-sea-dup"]);
     }
 }
