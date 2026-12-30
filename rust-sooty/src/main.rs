@@ -18,10 +18,10 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ColorSpace, Context,
     ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Result as GpuiResult, Rgba,
-    SharedString, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, canvas, div, img, linear_color_stop, linear_gradient, point,
-    prelude::*, px, rgb, rgba, size, svg,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Result as GpuiResult, Rgba, SharedString,
+    Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px,
+    rgb, rgba, size, svg,
 };
 
 use analyzer::{FileAnalysisReportItem, analyze_dropped_paths};
@@ -7029,45 +7029,42 @@ impl SootyApp {
             let mut rows = div().flex().flex_wrap().gap(px(8.0));
             for (i, item) in self.analysis_report.iter().enumerate() {
                 let target_id = item.asset_id.clone();
-                rows = rows.child(
-                    div()
-                        .id(("drop-rep", i))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .w(px(220.0))
-                        .px(px(10.0))
-                        .py(px(7.0))
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(if item.is_duplicate {
-                            p.warn
-                        } else {
-                            p.border
-                        }))
-                        .bg(self.card_bg(p))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_asset_id = Some(target_id.clone());
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(p.fg))
-                                .child(item.name.clone()),
-                        )
-                        .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
-                            format!(
-                                "{} · {} · #{}{}",
-                                item.summary,
-                                format_size(item.size_kb),
-                                item.sha256_prefix,
-                                if item.is_duplicate { " · DUP" } else { "" }
-                            ),
-                        )),
-                );
+                rows =
+                    rows.child(
+                        div()
+                            .id(("drop-rep", i))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .w(px(220.0))
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if item.is_duplicate { p.warn } else { p.border }))
+                            .bg(self.card_bg(p))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_asset_id = Some(target_id.clone());
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(p.fg))
+                                    .child(item.name.clone()),
+                            )
+                            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                                format!(
+                                    "{} · {} · #{}{}",
+                                    item.summary,
+                                    format_size(item.size_kb),
+                                    item.sha256_prefix,
+                                    if item.is_duplicate { " · DUP" } else { "" }
+                                ),
+                            )),
+                    );
             }
             main_scroll = main_scroll.child(
                 div()
