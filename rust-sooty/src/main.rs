@@ -4106,13 +4106,11 @@ impl SootyApp {
                         )
                         .color_space(ColorSpace::Oklab)),
                     )
-                    .child(
-                        div().absolute().inset_0().bg(linear_gradient(
-                            0.0,
-                            linear_color_stop(rgba(0x00000072), 0.0),
-                            linear_color_stop(rgba(0x00000000), 0.72),
-                        )),
-                    )
+                    .child(div().absolute().inset_0().bg(linear_gradient(
+                        0.0,
+                        linear_color_stop(rgba(0x00000072), 0.0),
+                        linear_color_stop(rgba(0x00000000), 0.72),
+                    )))
                     .child(
                         div()
                             .absolute()
@@ -4144,21 +4142,17 @@ impl SootyApp {
                                             .child(format!("{} · #{:06X}", th.name, swatch_acc)),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .children([sw1, sw2, sw3, sw4].into_iter().map(|c| {
-                                        div()
-                                            .w(px(11.0))
-                                            .h(px(11.0))
-                                            .rounded_full()
-                                            .bg(rgb(c))
-                                            .border_1()
-                                            .border_color(rgba(0xFFFFFF80))
-                                    })),
-                            ),
+                            .child(div().flex().items_center().gap(px(4.0)).children(
+                                [sw1, sw2, sw3, sw4].into_iter().map(|c| {
+                                    div()
+                                        .w(px(11.0))
+                                        .h(px(11.0))
+                                        .rounded_full()
+                                        .bg(rgb(c))
+                                        .border_1()
+                                        .border_color(rgba(0xFFFFFF80))
+                                }),
+                            )),
                     ),
             )
             .child(
