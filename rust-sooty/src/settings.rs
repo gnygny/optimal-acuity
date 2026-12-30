@@ -241,38 +241,19 @@ impl Default for PersistedAssetOverride {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistedFolder {
     pub name_fr: String,
     pub name_en: String,
 }
 
-impl Default for PersistedFolder {
-    fn default() -> Self {
-        Self {
-            name_fr: String::new(),
-            name_en: String::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistedSmartFolder {
     pub name_fr: String,
     pub name_en: String,
     pub query: String,
-}
-
-impl Default for PersistedSmartFolder {
-    fn default() -> Self {
-        Self {
-            name_fr: String::new(),
-            name_en: String::new(),
-            query: String::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
