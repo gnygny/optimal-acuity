@@ -1079,7 +1079,10 @@ impl SootyApp {
 
     fn select_range_to(&mut self, target_id: &str) {
         let visible_ids: Vec<String> = self.filtered_assets().into_iter().map(|a| a.id).collect();
-        let anchor = self.last_selected_id.as_deref().or(self.selected_asset_id.as_deref());
+        let anchor = self
+            .last_selected_id
+            .as_deref()
+            .or(self.selected_asset_id.as_deref());
         let anchor_idx = anchor.and_then(|aid| visible_ids.iter().position(|x| x == aid));
         let target_idx = visible_ids.iter().position(|x| x == target_id);
         if let (Some(a), Some(t)) = (anchor_idx, target_idx) {
@@ -4424,72 +4427,75 @@ impl SootyApp {
             }
             bar = bar
                 .child(
-                    btn("batch-trash", if fr { "Supprimer" } else { "Delete" }, false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.push_undo();
-                            let doomed = this.selected_ids.clone();
-                            let mut deleted_files: usize = 0;
-                            let mut disk_errors: usize = 0;
-                            for a in &this.assets {
-                                if doomed.contains(&a.id)
-                                    && let Some(fp) = &a.file_path
-                                    && fp.exists()
-                                {
-                                    match std::fs::remove_file(fp) {
-                                        Ok(()) => deleted_files += 1,
-                                        Err(_) => disk_errors += 1,
-                                    }
+                    btn(
+                        "batch-trash",
+                        if fr { "Supprimer" } else { "Delete" },
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.push_undo();
+                        let doomed = this.selected_ids.clone();
+                        let mut deleted_files: usize = 0;
+                        let mut disk_errors: usize = 0;
+                        for a in &this.assets {
+                            if doomed.contains(&a.id)
+                                && let Some(fp) = &a.file_path
+                                && fp.exists()
+                            {
+                                match std::fs::remove_file(fp) {
+                                    Ok(()) => deleted_files += 1,
+                                    Err(_) => disk_errors += 1,
                                 }
                             }
-                            this.assets.retain(|a| !doomed.contains(&a.id));
-                            this.custom_order.retain(|id| !doomed.contains(id));
-                            this.analysis_report
-                                .retain(|r| !doomed.contains(&r.asset_id));
-                            if this
-                                .selected_asset_id
-                                .as_ref()
-                                .is_some_and(|id| doomed.contains(id))
-                            {
-                                this.selected_asset_id = None;
-                            }
-                            if this
-                                .last_selected_id
-                                .as_ref()
-                                .is_some_and(|id| doomed.contains(id))
-                            {
-                                this.last_selected_id = None;
-                            }
-                            this.selected_ids.clear();
-                            this.select_mode = false;
-                            this.confirm_delete_id = None;
-                            this.persist_library();
-                            this.persist_settings();
-                            this.set_toast(if disk_errors > 0 {
-                                if this.is_fr {
-                                    format!(
-                                        "{deleted_files} fichier(s) supprimé(s) · \
+                        }
+                        this.assets.retain(|a| !doomed.contains(&a.id));
+                        this.custom_order.retain(|id| !doomed.contains(id));
+                        this.analysis_report
+                            .retain(|r| !doomed.contains(&r.asset_id));
+                        if this
+                            .selected_asset_id
+                            .as_ref()
+                            .is_some_and(|id| doomed.contains(id))
+                        {
+                            this.selected_asset_id = None;
+                        }
+                        if this
+                            .last_selected_id
+                            .as_ref()
+                            .is_some_and(|id| doomed.contains(id))
+                        {
+                            this.last_selected_id = None;
+                        }
+                        this.selected_ids.clear();
+                        this.select_mode = false;
+                        this.confirm_delete_id = None;
+                        this.persist_library();
+                        this.persist_settings();
+                        this.set_toast(if disk_errors > 0 {
+                            if this.is_fr {
+                                format!(
+                                    "{deleted_files} fichier(s) supprimé(s) · \
                                          {disk_errors} erreur(s) disque"
-                                    )
-                                } else {
-                                    format!(
-                                        "{deleted_files} file(s) deleted · \
-                                         {disk_errors} disk error(s)"
-                                    )
-                                }
-                            } else if deleted_files > 0 {
-                                if this.is_fr {
-                                    format!("{deleted_files} fichier(s) supprimé(s) du disque.")
-                                } else {
-                                    format!("{deleted_files} file(s) deleted from disk.")
-                                }
-                            } else if this.is_fr {
-                                "Éléments supprimés de l’interface.".to_string()
+                                )
                             } else {
-                                "Items deleted from interface.".to_string()
-                            });
-                            cx.notify();
-                        }),
-                    ),
+                                format!(
+                                    "{deleted_files} file(s) deleted · \
+                                         {disk_errors} disk error(s)"
+                                )
+                            }
+                        } else if deleted_files > 0 {
+                            if this.is_fr {
+                                format!("{deleted_files} fichier(s) supprimé(s) du disque.")
+                            } else {
+                                format!("{deleted_files} file(s) deleted from disk.")
+                            }
+                        } else if this.is_fr {
+                            "Éléments supprimés de l’interface.".to_string()
+                        } else {
+                            "Items deleted from interface.".to_string()
+                        });
+                        cx.notify();
+                    })),
                 )
                 .child(
                     btn("batch-clear", "×", false).on_click(cx.listener(|this, _, _, cx| {
