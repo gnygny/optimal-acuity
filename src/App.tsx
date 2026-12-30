@@ -19,6 +19,7 @@ import {
   Menu,
   Moon,
   Palette,
+  Pencil,
   Play,
   Plug,
   Plus,
@@ -559,6 +560,15 @@ export default function App() {
         setShowCompareModal(false);
         setShowSearchHelp(false);
         setShowQuickWall(false);
+        setEditingFolderId(null);
+        setEditingSmartId(null);
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        !inField
+      ) {
+        if (deleteKeyRef.current(e)) {
+          e.preventDefault();
+        }
       }
     };
     const onPasteUrl = (e: ClipboardEvent) => {
@@ -576,11 +586,17 @@ export default function App() {
       window.removeEventListener('paste', onPasteUrl);
     };
   }, []);
+  const deleteKeyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [editingFolderName, setEditingFolderName] = useState('');
   const [showNewSmartInput, setShowNewSmartInput] = useState(false);
   const [newSmartName, setNewSmartName] = useState('');
   const [newSmartQuery, setNewSmartQuery] = useState('rating:>=4');
+  const [editingSmartId, setEditingSmartId] = useState<string | null>(null);
+  const [editingSmartName, setEditingSmartName] = useState('');
+  const [editingSmartQuery, setEditingSmartQuery] = useState('');
 
   const [envelope, setEnvelope] = useState<EncryptedVaultEnvelope | null>(loadStoredEnvelope);
   const [isLocked, setIsLocked] = useState(false);
@@ -1048,6 +1064,115 @@ export default function App() {
     setScope({ type: 'smart', id: created.id });
     setActiveNav('library');
     notify(`Dossier intelligent « ${name} » enregistré.`);
+  };
+
+  const handleSaveFolderEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingFolderId) return;
+    const name = editingFolderName.trim();
+    if (!name) return;
+    setFolders((prev) => prev.map((f) => (f.id === editingFolderId ? { ...f, name } : f)));
+    setEditingFolderId(null);
+    setEditingFolderName('');
+    notify(locale === 'fr' ? `Dossier renommé « ${name} ».` : `Folder renamed “${name}”.`);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    const doomed = folders.find((f) => f.id === folderId);
+    setFolders((prev) => prev.filter((f) => f.id !== folderId));
+    setAssets((prev) =>
+      prev.map((a) => (a.folderId === folderId ? { ...a, folderId: null } : a))
+    );
+    if (scope.type === 'folder' && scope.id === folderId) {
+      setScope({ type: 'all' });
+    }
+    if (editingFolderId === folderId) setEditingFolderId(null);
+    if (doomed) {
+      notify(
+        locale === 'fr'
+          ? `Dossier « ${doomed.name} » supprimé.`
+          : `Folder “${doomed.name}” deleted.`
+      );
+    }
+  };
+
+  const handleSaveSmartEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSmartId) return;
+    const name = editingSmartName.trim();
+    const query = editingSmartQuery.trim();
+    if (!name || !query) return;
+    setSmartFolders((prev) =>
+      prev.map((sf) => (sf.id === editingSmartId ? { ...sf, name, query } : sf))
+    );
+    setEditingSmartId(null);
+    setEditingSmartName('');
+    setEditingSmartQuery('');
+    notify(
+      locale === 'fr'
+        ? `Dossier intelligent « ${name} » mis à jour.`
+        : `Smart folder “${name}” updated.`
+    );
+  };
+
+  const handleDeleteSmartFolder = (sfId: string) => {
+    const doomed = smartFolders.find((sf) => sf.id === sfId);
+    setSmartFolders((prev) => prev.filter((sf) => sf.id !== sfId));
+    if (scope.type === 'smart' && scope.id === sfId) {
+      setScope({ type: 'all' });
+    }
+    if (editingSmartId === sfId) setEditingSmartId(null);
+    if (doomed) {
+      notify(
+        locale === 'fr'
+          ? `Dossier intelligent « ${doomed.name} » supprimé.`
+          : `Smart folder “${doomed.name}” deleted.`
+      );
+    }
+  };
+
+  deleteKeyRef.current = () => {
+    if (
+      lightboxAssetId ||
+      showCompareModal ||
+      showSaveUrlModal ||
+      showQuickWall ||
+      showEagleModal ||
+      showUpdateModal ||
+      showShortcutsModal ||
+      isLocked
+    ) {
+      return false;
+    }
+    if (selectedIds.length > 0) {
+      const removeSet = new Set(selectedIds);
+      setUndoSnapshot(assets);
+      setAssets((prev) => prev.filter((a) => !removeSet.has(a.id)));
+      setCustomOrder((prev) => prev.filter((id) => !removeSet.has(id)));
+      setAnalysisReport((prev) => prev.filter((entry) => !removeSet.has(entry.assetId)));
+      if (selectedAssetId && removeSet.has(selectedAssetId)) setSelectedAssetId(null);
+      setSelectedIds([]);
+      setSelectMode(false);
+      notify(
+        locale === 'fr'
+          ? `${removeSet.size} élément(s) supprimé(s) de la bibliothèque.`
+          : `${removeSet.size} item(s) deleted from library.`
+      );
+      return true;
+    }
+    if (selectedAssetId) {
+      handleDeleteForever(selectedAssetId);
+      return true;
+    }
+    if (scope.type === 'folder') {
+      handleDeleteFolder(scope.id);
+      return true;
+    }
+    if (scope.type === 'smart') {
+      handleDeleteSmartFolder(scope.id);
+      return true;
+    }
+    return false;
   };
 
   // Real local single/multi-file drop & analysis (SHA-256, dimensions, palette, duration, docs)
@@ -1753,28 +1878,87 @@ export default function App() {
         {folders.map((f) => {
           const active = activeNav === 'library' && scope.type === 'folder' && scope.id === f.id;
           const cnt = assets.filter((a) => !a.trashed && a.folderId === f.id).length;
+          if (editingFolderId === f.id) {
+            return (
+              <form key={f.id} onSubmit={handleSaveFolderEdit} className="space-y-1 px-2 py-1">
+                <input
+                  type="text"
+                  value={editingFolderName}
+                  onChange={(e) => setEditingFolderName(e.target.value)}
+                  autoFocus
+                  className="w-full rounded border border-accent bg-white/95 px-2 py-1 text-xs outline-none dark:bg-zinc-900"
+                />
+                <div className="flex gap-1">
+                  <button
+                    type="submit"
+                    className="flex-1 rounded bg-accent py-1 text-[11px] font-medium text-accent-fg"
+                  >
+                    {locale === 'fr' ? 'Enregistrer' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingFolderId(null)}
+                    className="rounded border border-zinc-200 px-2 py-1 text-[11px] dark:border-zinc-700"
+                  >
+                    {locale === 'fr' ? 'Annuler' : 'Cancel'}
+                  </button>
+                </div>
+              </form>
+            );
+          }
           return (
-            <button
+            <div
               key={f.id}
-              type="button"
-              onClick={() => {
-                setActiveNav('library');
-                setSimilarSource(null);
-                setScope({ type: 'folder', id: f.id });
-                setMobileMenuOpen(false);
-              }}
-              className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
+              className={`group flex w-full items-center justify-between gap-1 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-accent/12 font-medium text-accent dark:bg-accent/18'
                   : 'text-zinc-600 hover:bg-zinc-100/80 dark:text-zinc-400 dark:hover:bg-zinc-800/60'
               }`}
             >
-              <span className="flex items-center gap-2 truncate">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav('library');
+                  setSimilarSource(null);
+                  setSelectedAssetId(null);
+                  setSelectedIds([]);
+                  setScope({ type: 'folder', id: f.id });
+                  setMobileMenuOpen(false);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
                 <Folder className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{f.name}</span>
+              </button>
+              <span className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  title={locale === 'fr' ? 'Renommer' : 'Rename'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingFolderId(f.id);
+                    setEditingFolderName(f.name);
+                  }}
+                  className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900 group-hover:inline-flex dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  title={locale === 'fr' ? 'Supprimer' : 'Delete'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteFolder(f.id);
+                  }}
+                  className="hidden rounded p-0.5 text-zinc-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/60 dark:hover:text-red-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums group-hover:hidden">
+                  {cnt}
+                </span>
               </span>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{cnt}</span>
-            </button>
+            </div>
           );
         })}
       </div>
@@ -1821,29 +2005,97 @@ export default function App() {
           const cnt = assets.filter(
             (a) => !a.trashed && matchesAssetQuery(a, sf.query, folderNameMap)
           ).length;
+          if (editingSmartId === sf.id) {
+            return (
+              <form key={sf.id} onSubmit={handleSaveSmartEdit} className="space-y-1.5 px-2 py-1">
+                <input
+                  type="text"
+                  value={editingSmartName}
+                  onChange={(e) => setEditingSmartName(e.target.value)}
+                  placeholder={locale === 'fr' ? 'Nom' : 'Name'}
+                  autoFocus
+                  className="w-full rounded border border-accent bg-white/95 px-2 py-1 text-xs outline-none dark:bg-zinc-900"
+                />
+                <input
+                  type="text"
+                  value={editingSmartQuery}
+                  onChange={(e) => setEditingSmartQuery(e.target.value)}
+                  placeholder="rating:>=4 -tag:draft"
+                  className="w-full rounded border border-zinc-200 bg-white/95 px-2 py-1 font-mono text-[11px] outline-none focus:border-accent dark:border-zinc-700 dark:bg-zinc-900"
+                />
+                <div className="flex gap-1">
+                  <button
+                    type="submit"
+                    className="flex-1 rounded bg-accent py-1 text-[11px] font-medium text-accent-fg"
+                  >
+                    {locale === 'fr' ? 'Enregistrer' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingSmartId(null)}
+                    className="rounded border border-zinc-200 px-2 py-1 text-[11px] dark:border-zinc-700"
+                  >
+                    {locale === 'fr' ? 'Annuler' : 'Cancel'}
+                  </button>
+                </div>
+              </form>
+            );
+          }
           return (
-            <button
+            <div
               key={sf.id}
-              type="button"
-              onClick={() => {
-                setActiveNav('library');
-                setSimilarSource(null);
-                setScope({ type: 'smart', id: sf.id });
-                setMobileMenuOpen(false);
-              }}
-              className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
+              title={sf.query}
+              className={`group flex w-full items-center justify-between gap-1 rounded-md px-2.5 py-1.5 text-[13px] transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-accent/12 font-medium text-accent dark:bg-accent/18'
                   : 'text-zinc-600 hover:bg-zinc-100/80 dark:text-zinc-400 dark:hover:bg-zinc-800/60'
               }`}
-              title={sf.query}
             >
-              <span className="flex items-center gap-2 truncate">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav('library');
+                  setSimilarSource(null);
+                  setSelectedAssetId(null);
+                  setSelectedIds([]);
+                  setScope({ type: 'smart', id: sf.id });
+                  setMobileMenuOpen(false);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
                 <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{sf.name}</span>
+              </button>
+              <span className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  title={locale === 'fr' ? 'Modifier' : 'Edit'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingSmartId(sf.id);
+                    setEditingSmartName(sf.name);
+                    setEditingSmartQuery(sf.query);
+                  }}
+                  className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900 group-hover:inline-flex dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  title={locale === 'fr' ? 'Supprimer' : 'Delete'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteSmartFolder(sf.id);
+                  }}
+                  className="hidden rounded p-0.5 text-zinc-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-950/60 dark:hover:text-red-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums group-hover:hidden">
+                  {cnt}
+                </span>
               </span>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{cnt}</span>
-            </button>
+            </div>
           );
         })}
       </div>
@@ -2195,7 +2447,25 @@ export default function App() {
         </header>
 
         {/* Active View */}
-        <main className={`flex-1 transition-[padding] duration-300 ease-out ${selectedAsset && activeNav === 'library' ? 'lg:pr-[28rem]' : ''}`}>
+        <main
+          onClick={(e) => {
+            if (activeNav !== 'library') return;
+            const target = e.target as HTMLElement | null;
+            if (
+              target &&
+              !target.closest(
+                'button, a, input, select, textarea, tr, [role="dialog"], [draggable="true"]'
+              )
+            ) {
+              setSelectedAssetId(null);
+              setSelectedIds([]);
+              setSelectMode(false);
+              setLastSelectedId(null);
+              setShowThemeDrawer(false);
+            }
+          }}
+          className={`flex-1 transition-[padding] duration-300 ease-out ${selectedAsset && activeNav === 'library' ? 'lg:pr-[28rem]' : ''}`}
+        >
           {activeNav === 'library' && (
             <div key={`lib-${scope.type}-${formatTab}`} className="animate-sooty-view space-y-4 px-4 py-5 lg:px-6">
               {/* Quiet Sooty-inspired rotating editorial line + format filter strip */}

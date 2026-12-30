@@ -400,7 +400,7 @@ export async function analyzeDroppedFiles(
       height,
       durationSec,
       rating: 0,
-      tags: ['import', kind],
+      tags: [kind],
       folderId: targetFolderId,
       trashed: false,
       createdAt: now + i,

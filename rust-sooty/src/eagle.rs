@@ -471,6 +471,41 @@ pub fn pick_files_native() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
+/// Opens a local file path or URL in the operating system's default external application.
+#[cfg(target_os = "windows")]
+pub fn open_external_native(target: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    Command::new("cmd")
+        .args(["/C", "start", "", target])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open externally: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_external_native(target: &str) -> Result<(), String> {
+    use std::process::Command;
+    Command::new("open")
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open externally: {e}"))
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+pub fn open_external_native(target: &str) -> Result<(), String> {
+    use std::process::Command;
+    Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open externally: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

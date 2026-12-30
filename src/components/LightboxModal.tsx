@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Info,
   Play,
   Square,
@@ -114,6 +115,17 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
               {isPlaying ? <Square className="h-3 w-3 fill-current" /> : <Play className="h-3 w-3" />}
               {isPlaying ? (isFr ? 'Arrêter' : 'Stop') : (isFr ? 'Lire' : 'Play')}
             </button>
+          )}
+          {(asset.sourceUrl || asset.mediaUrl || asset.previewUrl) && (
+            <a
+              href={asset.sourceUrl || asset.mediaUrl || asset.previewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/8 px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:bg-white/15"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {isFr ? 'Ouvrir' : 'Open'}
+            </a>
           )}
           <button
             type="button"

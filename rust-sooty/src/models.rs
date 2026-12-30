@@ -541,6 +541,8 @@ pub enum ModalKind {
     Compare,
     BatchRename,
     Lightbox,
+    FolderEditor,
+    SmartFolderEditor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

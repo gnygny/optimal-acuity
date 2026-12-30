@@ -215,10 +215,75 @@ impl Default for PersistedAsset {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PersistedAssetOverride {
+    pub id: String,
+    pub name: String,
+    pub rating: u8,
+    pub folder_idx: Option<usize>,
+    pub trashed: bool,
+    pub tags: Vec<String>,
+    pub notes: String,
+    pub crop_mode: String,
+}
+
+impl Default for PersistedAssetOverride {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            rating: 0,
+            folder_idx: None,
+            trashed: false,
+            tags: Vec::new(),
+            notes: String::new(),
+            crop_mode: "off".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedFolder {
+    pub name_fr: String,
+    pub name_en: String,
+}
+
+impl Default for PersistedFolder {
+    fn default() -> Self {
+        Self {
+            name_fr: String::new(),
+            name_en: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedSmartFolder {
+    pub name_fr: String,
+    pub name_en: String,
+    pub query: String,
+}
+
+impl Default for PersistedSmartFolder {
+    fn default() -> Self {
+        Self {
+            name_fr: String::new(),
+            name_en: String::new(),
+            query: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PersistedLibrary {
     pub import_seq: u32,
     pub added_assets: Vec<PersistedAsset>,
     pub deleted_seed_ids: Vec<String>,
+    pub asset_overrides: Vec<PersistedAssetOverride>,
+    pub folders: Option<Vec<PersistedFolder>>,
+    pub smart_folders: Option<Vec<PersistedSmartFolder>>,
 }
 
 impl Default for PersistedLibrary {
@@ -227,6 +292,9 @@ impl Default for PersistedLibrary {
             import_seq: 1,
             added_assets: Vec::new(),
             deleted_seed_ids: Vec::new(),
+            asset_overrides: Vec::new(),
+            folders: None,
+            smart_folders: None,
         }
     }
 }
@@ -323,6 +391,7 @@ mod tests {
                 ..Default::default()
             }],
             deleted_seed_ids: vec!["a-dusk-sea-dup".to_string()],
+            ..Default::default()
         };
         let encoded = serde_json::to_string(&orig).expect("serialize library");
         let decoded: PersistedLibrary = serde_json::from_str(&encoded).expect("deserialize");

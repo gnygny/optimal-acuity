@@ -27,7 +27,8 @@ use gpui::{
 use analyzer::{FileAnalysisReportItem, analyze_dropped_paths};
 use audio_synth::NativeAudioPlayer;
 use eagle::{
-    pick_eagle_folder_native, pick_files_native, sample_eagle_assets, scan_eagle_library_dir,
+    open_external_native, pick_eagle_folder_native, pick_files_native, sample_eagle_assets,
+    scan_eagle_library_dir,
 };
 use mesh3d::{build_amphora_faces, build_rgb_histogram, build_spectrum_64};
 use models::{
@@ -40,8 +41,8 @@ use models::{
     seed_assets, seed_folders, seed_plugins, seed_smart_folders,
 };
 use settings::{
-    PersistedAsset, PersistedLibrary, PersistedSettings, load_library, load_settings, save_library,
-    save_settings,
+    PersistedAsset, PersistedAssetOverride, PersistedFolder, PersistedLibrary, PersistedSettings,
+    PersistedSmartFolder, load_library, load_settings, save_library, save_settings,
 };
 use themes::{
     COLOR_FILTER_PRESETS, COLOR_THEMES, PlasmaStyle, ThemeFamily, TransparencyPreset, get_theme,
@@ -304,6 +305,12 @@ struct SootyApp {
     modal: ModalKind,
     rename_mode: RenameMode,
     rename_counter: usize,
+    folder_editor_idx: Option<usize>,
+    folder_editor_name: String,
+    smart_editor_idx: Option<usize>,
+    smart_editor_name: String,
+    smart_editor_query: String,
+    smart_editor_focus: usize,
     // Data
     assets: Vec<LibraryAsset>,
     folders: Vec<FolderItem>,
@@ -426,16 +433,54 @@ impl SootyApp {
         let saved = load_settings();
         let saved_lib = load_library();
         let deleted_seeds: HashSet<String> = saved_lib.deleted_seed_ids.into_iter().collect();
+        let override_map: HashMap<String, PersistedAssetOverride> = saved_lib
+            .asset_overrides
+            .into_iter()
+            .map(|o| (o.id.clone(), o))
+            .collect();
         let mut initial_assets: Vec<LibraryAsset> = saved_lib
             .added_assets
             .into_iter()
             .map(persisted_to_asset)
             .collect();
-        initial_assets.extend(
-            seed_assets()
+        for mut seed in seed_assets() {
+            if deleted_seeds.contains(&seed.id) {
+                continue;
+            }
+            if let Some(ov) = override_map.get(&seed.id) {
+                if !ov.name.is_empty() {
+                    seed.name = ov.name.clone();
+                }
+                seed.rating = ov.rating.min(5);
+                seed.folder_idx = ov.folder_idx;
+                seed.trashed = ov.trashed;
+                seed.tags = ov.tags.clone();
+                seed.notes = ov.notes.clone();
+                seed.crop_mode = CropMode::from_id(&ov.crop_mode);
+            }
+            initial_assets.push(seed);
+        }
+        let initial_folders: Vec<FolderItem> = match saved_lib.folders {
+            Some(list) => list
                 .into_iter()
-                .filter(|a| !deleted_seeds.contains(&a.id)),
-        );
+                .map(|f| FolderItem {
+                    name_fr: f.name_fr,
+                    name_en: f.name_en,
+                })
+                .collect(),
+            None => seed_folders(),
+        };
+        let initial_smart_folders: Vec<SmartFolderItem> = match saved_lib.smart_folders {
+            Some(list) => list
+                .into_iter()
+                .map(|sf| SmartFolderItem {
+                    name_fr: sf.name_fr,
+                    name_en: sf.name_en,
+                    query: sf.query,
+                })
+                .collect(),
+            None => seed_smart_folders(),
+        };
         let theme_id = get_theme(&saved.theme_id).id;
         let mut app = Self {
             focus_handle: cx.focus_handle(),
@@ -519,9 +564,15 @@ impl SootyApp {
             modal: ModalKind::None,
             rename_mode: RenameMode::Number,
             rename_counter: 1,
+            folder_editor_idx: None,
+            folder_editor_name: String::new(),
+            smart_editor_idx: None,
+            smart_editor_name: String::new(),
+            smart_editor_query: String::new(),
+            smart_editor_focus: 0,
             assets: initial_assets,
-            folders: seed_folders(),
-            smart_folders: seed_smart_folders(),
+            folders: initial_folders,
+            smart_folders: initial_smart_folders,
             plugins: seed_plugins(),
             selected_asset_id: None,
             last_selected_id: None,
@@ -595,14 +646,51 @@ impl SootyApp {
             .filter(|a| !seed_ids.contains(&a.id))
             .map(asset_to_persisted)
             .collect();
+        let asset_overrides = self
+            .assets
+            .iter()
+            .filter(|a| seed_ids.contains(&a.id))
+            .map(|a| PersistedAssetOverride {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                rating: a.rating,
+                folder_idx: a.folder_idx,
+                trashed: a.trashed,
+                tags: a.tags.clone(),
+                notes: a.notes.clone(),
+                crop_mode: a.crop_mode.as_id().to_string(),
+            })
+            .collect();
         let deleted_seed_ids = seed_ids
             .into_iter()
             .filter(|id| !current_ids.contains(id.as_str()))
             .collect();
+        let folders = Some(
+            self.folders
+                .iter()
+                .map(|f| PersistedFolder {
+                    name_fr: f.name_fr.clone(),
+                    name_en: f.name_en.clone(),
+                })
+                .collect(),
+        );
+        let smart_folders = Some(
+            self.smart_folders
+                .iter()
+                .map(|sf| PersistedSmartFolder {
+                    name_fr: sf.name_fr.clone(),
+                    name_en: sf.name_en.clone(),
+                    query: sf.query.clone(),
+                })
+                .collect(),
+        );
         PersistedLibrary {
             import_seq: self.import_seq.max(1),
             added_assets,
             deleted_seed_ids,
+            asset_overrides,
+            folders,
+            smart_folders,
         }
     }
 
@@ -1177,6 +1265,225 @@ impl SootyApp {
         });
     }
 
+    fn delete_selected_assets(&mut self) {
+        let mut doomed: HashSet<String> = self.selected_ids.clone();
+        if doomed.is_empty()
+            && let Some(id) = self.selected_asset_id.clone()
+        {
+            doomed.insert(id);
+        }
+        if doomed.is_empty() {
+            return;
+        }
+        self.push_undo();
+        let mut deleted_files: usize = 0;
+        let mut disk_errors: usize = 0;
+        for a in &self.assets {
+            if doomed.contains(&a.id)
+                && let Some(fp) = &a.file_path
+                && fp.exists()
+            {
+                match std::fs::remove_file(fp) {
+                    Ok(()) => deleted_files += 1,
+                    Err(_) => disk_errors += 1,
+                }
+            }
+        }
+        self.assets.retain(|a| !doomed.contains(&a.id));
+        self.custom_order.retain(|id| !doomed.contains(id));
+        self.analysis_report
+            .retain(|r| !doomed.contains(&r.asset_id));
+        if self
+            .selected_asset_id
+            .as_ref()
+            .is_some_and(|id| doomed.contains(id))
+        {
+            self.selected_asset_id = None;
+        }
+        if self
+            .last_selected_id
+            .as_ref()
+            .is_some_and(|id| doomed.contains(id))
+        {
+            self.last_selected_id = None;
+        }
+        self.selected_ids.clear();
+        self.select_mode = false;
+        self.confirm_delete_id = None;
+        self.persist_library();
+        self.persist_settings();
+        self.set_toast(if disk_errors > 0 {
+            if self.is_fr {
+                format!(
+                    "{deleted_files} fichier(s) supprimé(s) · \
+                     {disk_errors} erreur(s) disque"
+                )
+            } else {
+                format!(
+                    "{deleted_files} file(s) deleted · \
+                     {disk_errors} disk error(s)"
+                )
+            }
+        } else if deleted_files > 0 {
+            if self.is_fr {
+                format!("{deleted_files} fichier(s) supprimé(s) du disque.")
+            } else {
+                format!("{deleted_files} file(s) deleted from disk.")
+            }
+        } else if self.is_fr {
+            "Élément(s) supprimé(s) de l’interface.".to_string()
+        } else {
+            "Item(s) deleted from interface.".to_string()
+        });
+    }
+
+    fn save_folder_editor(&mut self) {
+        let name = self.folder_editor_name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(idx) = self.folder_editor_idx {
+            if let Some(f) = self.folders.get_mut(idx) {
+                f.name_fr = name.clone();
+                f.name_en = name.clone();
+            }
+            self.set_toast(if self.is_fr {
+                format!("Dossier renommé « {name} ».")
+            } else {
+                format!("Folder renamed “{name}”.")
+            });
+        } else {
+            self.folders.push(FolderItem {
+                name_fr: name.clone(),
+                name_en: name.clone(),
+            });
+            self.scope = ScopeFilter::Folder(self.folders.len() - 1);
+            self.set_toast(if self.is_fr {
+                format!("Dossier « {name} » créé.")
+            } else {
+                format!("Folder “{name}” created.")
+            });
+        }
+        self.folder_editor_idx = None;
+        self.folder_editor_name.clear();
+        self.modal = ModalKind::None;
+        self.persist_library();
+    }
+
+    fn delete_folder(&mut self, idx: usize) {
+        if idx >= self.folders.len() {
+            return;
+        }
+        let removed = self.folders.remove(idx);
+        for a in &mut self.assets {
+            match a.folder_idx {
+                Some(i) if i == idx => a.folder_idx = None,
+                Some(i) if i > idx => a.folder_idx = Some(i - 1),
+                _ => {}
+            }
+        }
+        self.scope = match self.scope {
+            ScopeFilter::Folder(i) if i == idx => ScopeFilter::All,
+            ScopeFilter::Folder(i) if i > idx => ScopeFilter::Folder(i - 1),
+            other => other,
+        };
+        self.persist_library();
+        let name = if self.is_fr {
+            removed.name_fr
+        } else {
+            removed.name_en
+        };
+        self.set_toast(if self.is_fr {
+            format!("Dossier « {name} » supprimé.")
+        } else {
+            format!("Folder “{name}” deleted.")
+        });
+    }
+
+    fn save_smart_editor(&mut self) {
+        let name = self.smart_editor_name.trim().to_string();
+        let query = self.smart_editor_query.trim().to_string();
+        if name.is_empty() || query.is_empty() {
+            return;
+        }
+        if let Some(idx) = self.smart_editor_idx {
+            if let Some(sf) = self.smart_folders.get_mut(idx) {
+                sf.name_fr = name.clone();
+                sf.name_en = name.clone();
+                sf.query = query;
+            }
+            self.set_toast(if self.is_fr {
+                format!("Dossier intelligent « {name} » modifié.")
+            } else {
+                format!("Smart folder “{name}” updated.")
+            });
+        } else {
+            self.smart_folders.push(SmartFolderItem {
+                name_fr: name.clone(),
+                name_en: name.clone(),
+                query,
+            });
+            self.scope = ScopeFilter::Smart(self.smart_folders.len() - 1);
+            self.set_toast(if self.is_fr {
+                format!("Dossier intelligent « {name} » créé.")
+            } else {
+                format!("Smart folder “{name}” created.")
+            });
+        }
+        self.smart_editor_idx = None;
+        self.smart_editor_name.clear();
+        self.smart_editor_query.clear();
+        self.modal = ModalKind::None;
+        self.persist_library();
+    }
+
+    fn delete_smart_folder(&mut self, idx: usize) {
+        if idx >= self.smart_folders.len() {
+            return;
+        }
+        let removed = self.smart_folders.remove(idx);
+        self.scope = match self.scope {
+            ScopeFilter::Smart(i) if i == idx => ScopeFilter::All,
+            ScopeFilter::Smart(i) if i > idx => ScopeFilter::Smart(i - 1),
+            other => other,
+        };
+        self.persist_library();
+        let name = if self.is_fr {
+            removed.name_fr
+        } else {
+            removed.name_en
+        };
+        self.set_toast(if self.is_fr {
+            format!("Dossier intelligent « {name} » supprimé.")
+        } else {
+            format!("Smart folder “{name}” deleted.")
+        });
+    }
+
+    fn open_asset_external(&mut self, id: &str) {
+        let target = self.assets.iter().find(|a| a.id == id).and_then(|a| {
+            a.file_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string())
+                .or_else(|| a.source_url.clone())
+        });
+        let Some(path_or_url) = target else {
+            self.set_toast(if self.is_fr {
+                "Aucun fichier disque ou URL externe pour cet exemple."
+            } else {
+                "No disk file or external URL for this sample item."
+            });
+            return;
+        };
+        if let Err(err) = open_external_native(&path_or_url) {
+            self.set_toast(if self.is_fr {
+                format!("Impossible d’ouvrir : {err}")
+            } else {
+                format!("Failed to open: {err}")
+            });
+        }
+    }
+
     fn push_undo(&mut self) {
         self.undo_snapshot = Some(self.assets.clone());
     }
@@ -1511,6 +1818,81 @@ impl SootyApp {
                 _ => {}
             }
         }
+        if self.modal == ModalKind::FolderEditor {
+            if key == "backspace" {
+                self.folder_editor_name.pop();
+                cx.notify();
+                return;
+            }
+            if key == "enter" {
+                self.save_folder_editor();
+                cx.notify();
+                return;
+            }
+            if let Some(ch) = &event.keystroke.key_char
+                && !mods.control
+                && !mods.platform
+                && !ch.chars().any(char::is_control)
+            {
+                self.folder_editor_name.push_str(ch);
+                cx.notify();
+            }
+            return;
+        }
+        if self.modal == ModalKind::SmartFolderEditor {
+            if key == "tab" {
+                self.smart_editor_focus = 1 - self.smart_editor_focus;
+                cx.notify();
+                return;
+            }
+            if key == "backspace" {
+                if self.smart_editor_focus == 0 {
+                    self.smart_editor_name.pop();
+                } else {
+                    self.smart_editor_query.pop();
+                }
+                cx.notify();
+                return;
+            }
+            if key == "enter" {
+                self.save_smart_editor();
+                cx.notify();
+                return;
+            }
+            if let Some(ch) = &event.keystroke.key_char
+                && !mods.control
+                && !mods.platform
+                && !ch.chars().any(char::is_control)
+            {
+                if self.smart_editor_focus == 0 {
+                    self.smart_editor_name.push_str(ch);
+                } else {
+                    self.smart_editor_query.push_str(ch);
+                }
+                cx.notify();
+            }
+            return;
+        }
+        if !self.search_focused
+            && self.modal == ModalKind::None
+            && (key == "delete" || key == "backspace")
+        {
+            if !self.selected_ids.is_empty() || self.selected_asset_id.is_some() {
+                self.delete_selected_assets();
+                cx.notify();
+                return;
+            }
+            if let ScopeFilter::Folder(idx) = self.scope {
+                self.delete_folder(idx);
+                cx.notify();
+                return;
+            }
+            if let ScopeFilter::Smart(idx) = self.scope {
+                self.delete_smart_folder(idx);
+                cx.notify();
+                return;
+            }
+        }
         if !self.search_focused {
             return;
         }
@@ -1597,13 +1979,14 @@ impl SootyApp {
             } else {
                 f.name_en.clone()
             };
+            let edit_name = label.clone();
             folder_list = folder_list.child(
                 div()
                     .id(("folder", idx))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded_md()
@@ -1619,6 +2002,9 @@ impl SootyApp {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.nav = NavSection::Library;
                         this.scope = sc;
+                        this.selected_asset_id = None;
+                        this.selected_ids.clear();
+                        this.select_mode = false;
                         this.similar_source_id = None;
                         cx.notify();
                     }))
@@ -1627,6 +2013,7 @@ impl SootyApp {
                             .flex()
                             .items_center()
                             .gap(px(7.0))
+                            .flex_1()
                             .min_w_0()
                             .child(
                                 svg()
@@ -1639,10 +2026,46 @@ impl SootyApp {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
                             .flex_shrink_0()
-                            .text_color(rgb(p.muted))
-                            .child(count.to_string()),
+                            .child(
+                                div()
+                                    .id(("folder-edit", idx))
+                                    .px(px(3.0))
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.folder_editor_idx = Some(idx);
+                                        this.folder_editor_name = edit_name.clone();
+                                        this.modal = ModalKind::FolderEditor;
+                                        cx.notify();
+                                    }))
+                                    .child("✎"),
+                            )
+                            .child(
+                                div()
+                                    .id(("folder-del", idx))
+                                    .px(px(3.0))
+                                    .text_xs()
+                                    .text_color(rgb(p.warn))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.delete_folder(idx);
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .child(count.to_string()),
+                            ),
                     ),
             );
         }
@@ -1658,13 +2081,15 @@ impl SootyApp {
             } else {
                 sf.name_en.clone()
             };
+            let edit_name = label.clone();
+            let edit_query = sf.query.clone();
             smart_list = smart_list.child(
                 div()
                     .id(("smart", idx))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .px(px(10.0))
                     .py(px(5.0))
                     .rounded_md()
@@ -1680,16 +2105,57 @@ impl SootyApp {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.nav = NavSection::Library;
                         this.scope = sc;
+                        this.selected_asset_id = None;
+                        this.selected_ids.clear();
+                        this.select_mode = false;
                         this.similar_source_id = None;
                         cx.notify();
                     }))
-                    .child(div().min_w_0().child(format!("> {label}")))
+                    .child(div().flex_1().min_w_0().child(format!("> {label}")))
                     .child(
                         div()
-                            .text_xs()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
                             .flex_shrink_0()
-                            .text_color(rgb(p.muted))
-                            .child(count.to_string()),
+                            .child(
+                                div()
+                                    .id(("smart-edit", idx))
+                                    .px(px(3.0))
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.smart_editor_idx = Some(idx);
+                                        this.smart_editor_name = edit_name.clone();
+                                        this.smart_editor_query = edit_query.clone();
+                                        this.smart_editor_focus = 0;
+                                        this.modal = ModalKind::SmartFolderEditor;
+                                        cx.notify();
+                                    }))
+                                    .child("✎"),
+                            )
+                            .child(
+                                div()
+                                    .id(("smart-del", idx))
+                                    .px(px(3.0))
+                                    .text_xs()
+                                    .text_color(rgb(p.warn))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.delete_smart_folder(idx);
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .child(count.to_string()),
+                            ),
                     ),
             );
         }
@@ -1813,17 +2279,9 @@ impl SootyApp {
                                             .text_color(rgb(p.accent))
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                let n = this.folders.len() + 1;
-                                                this.folders.push(FolderItem {
-                                                    name_fr: format!("Projet {n}"),
-                                                    name_en: format!("Project {n}"),
-                                                });
-                                                this.scope = ScopeFilter::Folder(n - 1);
-                                                this.set_toast(if this.is_fr {
-                                                    "Nouveau dossier créé."
-                                                } else {
-                                                    "New folder created."
-                                                });
+                                                this.folder_editor_idx = None;
+                                                this.folder_editor_name.clear();
+                                                this.modal = ModalKind::FolderEditor;
                                                 cx.notify();
                                             }))
                                             .child("+"),
@@ -1871,13 +2329,11 @@ impl SootyApp {
                                                 } else {
                                                     this.search_query.trim().to_string()
                                                 };
-                                                let n = this.smart_folders.len() + 1;
-                                                this.smart_folders.push(SmartFolderItem {
-                                                    name_fr: format!("Filtre {n} ({q})"),
-                                                    name_en: format!("Filter {n} ({q})"),
-                                                    query: q,
-                                                });
-                                                this.scope = ScopeFilter::Smart(n - 1);
+                                                this.smart_editor_idx = None;
+                                                this.smart_editor_name.clear();
+                                                this.smart_editor_query = q;
+                                                this.smart_editor_focus = 0;
+                                                this.modal = ModalKind::SmartFolderEditor;
                                                 cx.notify();
                                             }))
                                             .child("+"),
@@ -4002,6 +4458,7 @@ impl SootyApp {
             .overflow_hidden()
             .cursor_pointer()
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                cx.stop_propagation();
                 this.handle_item_click(&asset_id, ev);
                 cx.notify();
             }))
@@ -4204,6 +4661,7 @@ impl SootyApp {
                     .text_sm()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
                         this.handle_item_click(&aid, ev);
                         cx.notify();
                     }))
@@ -4361,6 +4819,7 @@ impl SootyApp {
                                 a.tags.push(tag.clone());
                             }
                         }
+                        this.persist_library();
                         this.set_toast(if this.is_fr {
                             "Tag « sélection » ajouté."
                         } else {
@@ -4377,6 +4836,7 @@ impl SootyApp {
                                 a.rating = 5;
                             }
                         }
+                        this.persist_library();
                         cx.notify();
                     })),
                 )
@@ -6040,6 +6500,7 @@ impl SootyApp {
                         if let Some(a) = this.assets.iter_mut().find(|x| x.id == aid) {
                             a.rating = if a.rating == st { 0 } else { st };
                         }
+                        this.persist_library();
                         cx.notify();
                     }))
                     .child(format!("{st}★")),
@@ -6314,6 +6775,7 @@ impl SootyApp {
                         if let Some(a) = this.assets.iter_mut().find(|x| x.id == aid_t) {
                             a.tags.retain(|x| x != &tname);
                         }
+                        this.persist_library();
                         cx.notify();
                     }))
                     .child(format!("#{tg} ×")),
@@ -6570,7 +7032,46 @@ impl SootyApp {
                                             .text_color(rgb(p.fg))
                                             .child(a.name.clone()),
                                     )
-                                    .child(close_btn(p, cx)),
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child({
+                                                let ext_id = a.id.clone();
+                                                let can_open = a.file_path.is_some()
+                                                    || a.source_url.is_some();
+                                                if can_open {
+                                                    div()
+                                                        .id("lbx-open-ext")
+                                                        .px(px(10.0))
+                                                        .py(px(5.0))
+                                                        .rounded_md()
+                                                        .border_1()
+                                                        .border_color(rgb(p.border))
+                                                        .bg(rgb(p.surface_alt))
+                                                        .text_xs()
+                                                        .text_color(rgb(p.fg))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.open_asset_external(&ext_id);
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(if fr {
+                                                            "Ouvrir ↗"
+                                                        } else {
+                                                            "Open externally ↗"
+                                                        })
+                                                        .into_any_element()
+                                                } else {
+                                                    div().into_any_element()
+                                                }
+                                            })
+                                            .child(close_btn(p, cx)),
+                                    ),
                             )
                             .child(self.render_asset_preview(
                                 a,
@@ -7201,6 +7702,256 @@ impl SootyApp {
                 }
                 box_el.into_any_element()
             }
+            ModalKind::FolderEditor => {
+                let is_edit = self.folder_editor_idx.is_some();
+                let title = if is_edit {
+                    if fr {
+                        "Renommer le dossier"
+                    } else {
+                        "Rename folder"
+                    }
+                } else if fr {
+                    "Nouveau dossier"
+                } else {
+                    "New folder"
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(self.modal_max_width(400.0)))
+                    .gap(px(12.0))
+                    .p(px(20.0))
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(self.card_bg(p))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(title),
+                            )
+                            .child(close_btn(p, cx)),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(p.accent))
+                            .bg(rgb(p.surface_alt))
+                            .text_sm()
+                            .text_color(rgb(if self.folder_editor_name.is_empty() {
+                                p.muted
+                            } else {
+                                p.fg
+                            }))
+                            .child(if self.folder_editor_name.is_empty() {
+                                if fr {
+                                    "Tapez le nom du dossier…".to_string()
+                                } else {
+                                    "Type folder name…".to_string()
+                                }
+                            } else {
+                                format!("{}|", self.folder_editor_name)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("folder-modal-cancel")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .text_xs()
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.modal = ModalKind::None;
+                                        cx.notify();
+                                    }))
+                                    .child(if fr { "Annuler" } else { "Cancel" }),
+                            )
+                            .child(
+                                div()
+                                    .id("folder-modal-save")
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded_md()
+                                    .bg(rgb(p.accent))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.accent_fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_folder_editor();
+                                        cx.notify();
+                                    }))
+                                    .child(if fr { "Enregistrer" } else { "Save" }),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            ModalKind::SmartFolderEditor => {
+                let is_edit = self.smart_editor_idx.is_some();
+                let title = if is_edit {
+                    if fr {
+                        "Modifier le dossier intelligent"
+                    } else {
+                        "Edit smart folder"
+                    }
+                } else if fr {
+                    "Nouveau dossier intelligent"
+                } else {
+                    "New smart folder"
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(self.modal_max_width(440.0)))
+                    .gap(px(12.0))
+                    .p(px(20.0))
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(self.card_bg(p))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(p.fg))
+                                    .child(title),
+                            )
+                            .child(close_btn(p, cx)),
+                    )
+                    .child(
+                        div()
+                            .id("sf-name-field")
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if self.smart_editor_focus == 0 {
+                                p.accent
+                            } else {
+                                p.border
+                            }))
+                            .bg(rgb(p.surface_alt))
+                            .text_sm()
+                            .text_color(rgb(if self.smart_editor_name.is_empty() {
+                                p.muted
+                            } else {
+                                p.fg
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.smart_editor_focus = 0;
+                                cx.notify();
+                            }))
+                            .child(if self.smart_editor_name.is_empty() {
+                                if fr {
+                                    "Nom du dossier intelligent…".to_string()
+                                } else {
+                                    "Smart folder name…".to_string()
+                                }
+                            } else if self.smart_editor_focus == 0 {
+                                format!("{}|", self.smart_editor_name)
+                            } else {
+                                self.smart_editor_name.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("sf-query-field")
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if self.smart_editor_focus == 1 {
+                                p.accent
+                            } else {
+                                p.border
+                            }))
+                            .bg(rgb(p.surface_alt))
+                            .text_xs()
+                            .text_color(rgb(if self.smart_editor_query.is_empty() {
+                                p.muted
+                            } else {
+                                p.fg
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.smart_editor_focus = 1;
+                                cx.notify();
+                            }))
+                            .child(if self.smart_editor_query.is_empty() {
+                                "rating:>=4 -tag:draft".to_string()
+                            } else if self.smart_editor_focus == 1 {
+                                format!("{}|", self.smart_editor_query)
+                            } else {
+                                self.smart_editor_query.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("sf-modal-cancel")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .text_xs()
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.modal = ModalKind::None;
+                                        cx.notify();
+                                    }))
+                                    .child(if fr { "Annuler" } else { "Cancel" }),
+                            )
+                            .child(
+                                div()
+                                    .id("sf-modal-save")
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded_md()
+                                    .bg(rgb(p.accent))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.accent_fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_smart_editor();
+                                        cx.notify();
+                                    }))
+                                    .child(if fr { "Enregistrer" } else { "Save" }),
+                            ),
+                    )
+                    .into_any_element()
+            }
         };
 
         div()
@@ -7431,7 +8182,15 @@ impl SootyApp {
             .overflow_y_scroll()
             .px(px(if self.viewport_w < 980.0 { 14.0 } else { 22.0 }))
             .py(px(16.0))
-            .gap(px(12.0));
+            .gap(px(12.0))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.selected_asset_id = None;
+                this.selected_ids.clear();
+                this.select_mode = false;
+                this.last_selected_id = None;
+                this.confirm_delete_id = None;
+                cx.notify();
+            }));
 
         if !self.analysis_report.is_empty() {
             let dup_cnt = self
@@ -7458,6 +8217,7 @@ impl SootyApp {
                             .bg(self.card_bg(p))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.selected_asset_id = Some(target_id.clone());
                                 cx.notify();
                             }))

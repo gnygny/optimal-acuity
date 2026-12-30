@@ -302,7 +302,7 @@ pub fn analyze_dropped_paths(
             meta: "Imported locally",
             exif: None,
             source_url: None,
-            tags: vec!["import".to_string(), kind.label().to_ascii_lowercase()],
+            tags: vec![kind.label().to_ascii_lowercase()],
             notes,
             stack_id: None,
             crop_mode: CropMode::Off,
