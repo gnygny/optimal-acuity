@@ -3968,14 +3968,9 @@ impl SootyApp {
         }
 
         let mut speed_row = div().flex().flex_wrap().gap(px(4.0));
-        for (i, (spd, lbl)) in [
-            (25u8, "0.5×"),
-            (50u8, "1×"),
-            (75u8, "1.5×"),
-            (100u8, "2×"),
-        ]
-        .iter()
-        .enumerate()
+        for (i, (spd, lbl)) in [(25u8, "0.5×"), (50u8, "1×"), (75u8, "1.5×"), (100u8, "2×")]
+            .iter()
+            .enumerate()
         {
             let active = self.plasma_speed.abs_diff(*spd) <= 12;
             let val = *spd;

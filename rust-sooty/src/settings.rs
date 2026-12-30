@@ -97,10 +97,18 @@ pub fn config_path() -> Option<PathBuf> {
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
         && !xdg.is_empty()
     {
-        return Some(PathBuf::from(xdg).join("optimal-acuity").join("settings.json"));
+        return Some(
+            PathBuf::from(xdg)
+                .join("optimal-acuity")
+                .join("settings.json"),
+        );
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    Some(home.join(".config").join("optimal-acuity").join("settings.json"))
+    Some(
+        home.join(".config")
+            .join("optimal-acuity")
+            .join("settings.json"),
+    )
 }
 
 pub fn load_settings() -> PersistedSettings {
@@ -128,8 +136,7 @@ pub fn save_settings(settings: &PersistedSettings) -> Result<(), String> {
         }
         let _ = fs::remove_file(&tmp);
     }
-    fs::write(&path, json)
-        .map_err(|e| format!("Failed to write settings {}: {e}", path.display()))
+    fs::write(&path, json).map_err(|e| format!("Failed to write settings {}: {e}", path.display()))
 }
 
 #[cfg(test)]
