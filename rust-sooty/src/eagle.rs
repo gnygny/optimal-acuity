@@ -375,6 +375,102 @@ pub fn pick_eagle_folder_native() -> Option<String> {
     if path.is_empty() { None } else { Some(path) }
 }
 
+/// Opens a native OS multi-file picker without flashing a console window.
+#[cfg(target_os = "windows")]
+pub fn pick_files_native() -> Vec<std::path::PathBuf> {
+    use std::os::windows::process::CommandExt;
+    use std::path::PathBuf;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let script = concat!(
+        "Add-Type -AssemblyName System.Windows.Forms;",
+        "$d = New-Object System.Windows.Forms.OpenFileDialog;",
+        "$d.Title = 'Import files';",
+        "$d.Multiselect = $true;",
+        "$d.Filter = 'All files (*.*)|*.*';",
+        "if ($d.ShowDialog() -eq 'OK') {",
+        " foreach ($f in $d.FileNames) { [Console]::Out.WriteLine($f) }",
+        " }"
+    );
+    let Ok(output) = Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn pick_files_native() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let script = concat!(
+        "set chosen to choose file with prompt \"Import files\" ",
+        "with multiple selections allowed\n",
+        "set out to \"\"\n",
+        "repeat with f in chosen\n",
+        "set out to out & POSIX path of f & linefeed\n",
+        "end repeat\n",
+        "return out"
+    );
+    let Ok(output) = Command::new("osascript").args(["-e", script]).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+pub fn pick_files_native() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    if let Ok(output) = Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--multiple",
+            "--separator=\n",
+            "--title=Import files",
+        ])
+        .output()
+    {
+        let paths: Vec<PathBuf> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        if !paths.is_empty() || output.status.success() {
+            return paths;
+        }
+    }
+    if let Ok(output) = Command::new("kdialog")
+        .args(["--getopenfilename", ".", "--multiple", "--separate-output"])
+        .output()
+    {
+        return String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect();
+    }
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

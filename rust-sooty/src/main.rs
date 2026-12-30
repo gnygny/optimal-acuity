@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ColorSpace, Context,
+    AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ClickEvent, ColorSpace, Context,
     ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Result as GpuiResult, Rgba, SharedString,
     Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
@@ -26,7 +26,9 @@ use gpui::{
 
 use analyzer::{FileAnalysisReportItem, analyze_dropped_paths};
 use audio_synth::NativeAudioPlayer;
-use eagle::{pick_eagle_folder_native, sample_eagle_assets, scan_eagle_library_dir};
+use eagle::{
+    pick_eagle_folder_native, pick_files_native, sample_eagle_assets, scan_eagle_library_dir,
+};
 use mesh3d::{build_amphora_faces, build_rgb_histogram, build_spectrum_64};
 use models::{
     AUDIO_SPECTRUM, AssetKind, CSV_PREVIEW_ROWS, CardAspect, CropMode, EbookTheme, FONT_GLYPHS,
@@ -308,6 +310,7 @@ struct SootyApp {
     smart_folders: Vec<SmartFolderItem>,
     plugins: Vec<PluginItem>,
     selected_asset_id: Option<String>,
+    last_selected_id: Option<String>,
     toast: Option<String>,
     local_ai_enabled: bool,
     vault_status: Option<String>,
@@ -521,6 +524,7 @@ impl SootyApp {
             smart_folders: seed_smart_folders(),
             plugins: seed_plugins(),
             selected_asset_id: None,
+            last_selected_id: None,
             toast: None,
             local_ai_enabled: saved.local_ai_enabled,
             vault_status: None,
@@ -1070,6 +1074,104 @@ impl SootyApp {
         } else {
             self.selected_ids.insert(id.to_string());
         }
+        self.last_selected_id = Some(id.to_string());
+    }
+
+    fn select_range_to(&mut self, target_id: &str) {
+        let visible_ids: Vec<String> = self.filtered_assets().into_iter().map(|a| a.id).collect();
+        let anchor = self.last_selected_id.as_deref().or(self.selected_asset_id.as_deref());
+        let anchor_idx = anchor.and_then(|aid| visible_ids.iter().position(|x| x == aid));
+        let target_idx = visible_ids.iter().position(|x| x == target_id);
+        if let (Some(a), Some(t)) = (anchor_idx, target_idx) {
+            let (lo, hi) = if a <= t { (a, t) } else { (t, a) };
+            for id in &visible_ids[lo..=hi] {
+                self.selected_ids.insert(id.clone());
+            }
+            self.select_mode = true;
+            self.selected_asset_id = Some(target_id.to_string());
+        } else {
+            self.toggle_select_id(target_id);
+            self.select_mode = !self.selected_ids.is_empty();
+        }
+    }
+
+    fn handle_item_click(&mut self, id: &str, ev: &ClickEvent) {
+        let mods = ev.modifiers();
+        if ev.click_count() >= 2 {
+            self.show_theme_drawer = false;
+            self.selected_asset_id = Some(id.to_string());
+            self.last_selected_id = Some(id.to_string());
+            self.active_palette_hex = None;
+            self.confirm_delete_id = None;
+            self.modal = ModalKind::Lightbox;
+        } else if mods.shift {
+            self.show_theme_drawer = false;
+            self.select_range_to(id);
+        } else if mods.control || mods.platform {
+            self.show_theme_drawer = false;
+            self.toggle_select_id(id);
+            self.select_mode = !self.selected_ids.is_empty();
+            self.selected_asset_id = Some(id.to_string());
+        } else if self.select_mode {
+            self.toggle_select_id(id);
+        } else {
+            self.show_theme_drawer = false;
+            self.selected_asset_id = Some(id.to_string());
+            self.last_selected_id = Some(id.to_string());
+            self.selected_ids.clear();
+            self.active_palette_hex = None;
+            self.confirm_delete_id = None;
+        }
+    }
+
+    fn delete_asset_and_file(&mut self, id: &str) {
+        let file_path = self
+            .assets
+            .iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.file_path.clone());
+        let mut disk_err: Option<String> = None;
+        let mut deleted_from_disk = false;
+        if let Some(fp) = file_path
+            && fp.exists()
+        {
+            match std::fs::remove_file(&fp) {
+                Ok(()) => deleted_from_disk = true,
+                Err(e) => disk_err = Some(e.to_string()),
+            }
+        }
+        self.push_undo();
+        self.assets.retain(|x| x.id != id);
+        self.custom_order.retain(|x| x != id);
+        self.selected_ids.remove(id);
+        self.analysis_report.retain(|r| r.asset_id != id);
+        if self.selected_asset_id.as_deref() == Some(id) {
+            self.selected_asset_id = None;
+        }
+        if self.last_selected_id.as_deref() == Some(id) {
+            self.last_selected_id = None;
+        }
+        self.confirm_delete_id = None;
+        self.persist_library();
+        self.persist_settings();
+        self.set_toast(if let Some(err) = disk_err {
+            if self.is_fr {
+                format!("Retiré · erreur suppression disque : {err}")
+            } else {
+                format!("Removed · disk delete error: {err}")
+            }
+        } else if deleted_from_disk {
+            if self.is_fr {
+                "Fichier supprimé du disque et de l’interface."
+            } else {
+                "File deleted from disk and interface."
+            }
+            .to_string()
+        } else if self.is_fr {
+            "Élément supprimé de l’interface.".to_string()
+        } else {
+            "Item deleted from interface.".to_string()
+        });
     }
 
     fn push_undo(&mut self) {
@@ -2127,63 +2229,11 @@ impl SootyApp {
                             .text_color(rgb(p.accent_fg))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let seq = this.import_seq;
-                                this.import_seq += 1;
-                                let id = format!("local-imp-{seq}");
-                                let name = format!("studio-import-{seq:02}.jpg");
-                                this.assets.insert(
-                                    0,
-                                    LibraryAsset {
-                                        id: id.clone(),
-                                        name: name.clone(),
-                                        original_name: name,
-                                        ext: "jpg".to_string(),
-                                        kind: AssetKind::Image,
-                                        size_kb: 2_840,
-                                        rating: 4,
-                                        folder_idx: match this.scope {
-                                            ScopeFilter::Folder(i) => Some(i),
-                                            _ => None,
-                                        },
-                                        trashed: false,
-                                        recent: true,
-                                        age_days: 0,
-                                        sha256_tag: format!("9a0f{seq:08x}"),
-                                        dimensions: Some("3200×2400".to_string()),
-                                        width: Some(3200),
-                                        height: Some(2400),
-                                        duration_sec: None,
-                                        bpm: None,
-                                        musical_key: None,
-                                        sample_rate: None,
-                                        channels: None,
-                                        codec: None,
-                                        fps: None,
-                                        faces_count: None,
-                                        ocr_text: "",
-                                        ai_desc: "imported stoneware studio lighting",
-                                        image_path: Some("images/stoneware_plinth.jpg"),
-                                        file_path: None,
-                                        meta: "Import local · SHA-256",
-                                        exif: None,
-                                        source_url: None,
-                                        tags: vec!["importé".to_string()],
-                                        notes: "Importé localement (SHA-256).".to_string(),
-                                        stack_id: None,
-                                        crop_mode: CropMode::Off,
-                                        annotations: 0,
-                                        markdown_body: String::new(),
-                                        markdown_versions: Vec::new(),
-                                        palette: &[(0x383B3D, 38), (0xD5CFC3, 31), (0x867A6E, 31)],
-                                    },
-                                );
-                                this.persist_library();
-                                this.selected_asset_id = Some(id);
-                                this.set_toast(if this.is_fr {
-                                    "Fichier importé et haché en SHA-256."
-                                } else {
-                                    "File imported and hashed with SHA-256."
-                                });
+                                let paths = pick_files_native();
+                                if paths.is_empty() {
+                                    return;
+                                }
+                                this.handle_dropped_paths(&paths, cx);
                                 cx.notify();
                             }))
                             .child(if fr { "Importer" } else { "Import" }),
@@ -3948,15 +3998,8 @@ impl SootyApp {
             .bg(self.card_bg(p))
             .overflow_hidden()
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.select_mode {
-                    this.toggle_select_id(&asset_id);
-                } else {
-                    this.show_theme_drawer = false;
-                    this.selected_asset_id = Some(asset_id.clone());
-                    this.active_palette_hex = None;
-                    this.confirm_delete_id = None;
-                }
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                this.handle_item_click(&asset_id, ev);
                 cx.notify();
             }))
             .child(self.render_asset_preview(asset, p, inner_w, preview_h, "card", false, cx));
@@ -4010,9 +4053,13 @@ impl SootyApp {
                         0x00000077
                     }))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_select_id(&check_target);
+                        if ev.modifiers().shift {
+                            this.select_range_to(&check_target);
+                        } else {
+                            this.toggle_select_id(&check_target);
+                        }
                         cx.notify();
                     }))
                     .child(if is_checked {
@@ -4153,13 +4200,8 @@ impl SootyApp {
                     }))
                     .text_sm()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.select_mode {
-                            this.toggle_select_id(&aid);
-                        } else {
-                            this.selected_asset_id = Some(aid.clone());
-                            this.show_theme_drawer = false;
-                        }
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        this.handle_item_click(&aid, ev);
                         cx.notify();
                     }))
                     .child(
@@ -4382,10 +4424,23 @@ impl SootyApp {
             }
             bar = bar
                 .child(
-                    btn("batch-trash", if fr { "Retirer" } else { "Remove" }, false).on_click(
+                    btn("batch-trash", if fr { "Supprimer" } else { "Delete" }, false).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.push_undo();
                             let doomed = this.selected_ids.clone();
+                            let mut deleted_files: usize = 0;
+                            let mut disk_errors: usize = 0;
+                            for a in &this.assets {
+                                if doomed.contains(&a.id)
+                                    && let Some(fp) = &a.file_path
+                                    && fp.exists()
+                                {
+                                    match std::fs::remove_file(fp) {
+                                        Ok(()) => deleted_files += 1,
+                                        Err(_) => disk_errors += 1,
+                                    }
+                                }
+                            }
                             this.assets.retain(|a| !doomed.contains(&a.id));
                             this.custom_order.retain(|id| !doomed.contains(id));
                             this.analysis_report
@@ -4397,14 +4452,40 @@ impl SootyApp {
                             {
                                 this.selected_asset_id = None;
                             }
+                            if this
+                                .last_selected_id
+                                .as_ref()
+                                .is_some_and(|id| doomed.contains(id))
+                            {
+                                this.last_selected_id = None;
+                            }
                             this.selected_ids.clear();
+                            this.select_mode = false;
                             this.confirm_delete_id = None;
                             this.persist_library();
                             this.persist_settings();
-                            this.set_toast(if this.is_fr {
-                                "Retiré de l’interface — fichiers conservés sur le disque."
+                            this.set_toast(if disk_errors > 0 {
+                                if this.is_fr {
+                                    format!(
+                                        "{deleted_files} fichier(s) supprimé(s) · \
+                                         {disk_errors} erreur(s) disque"
+                                    )
+                                } else {
+                                    format!(
+                                        "{deleted_files} file(s) deleted · \
+                                         {disk_errors} disk error(s)"
+                                    )
+                                }
+                            } else if deleted_files > 0 {
+                                if this.is_fr {
+                                    format!("{deleted_files} fichier(s) supprimé(s) du disque.")
+                                } else {
+                                    format!("{deleted_files} file(s) deleted from disk.")
+                                }
+                            } else if this.is_fr {
+                                "Éléments supprimés de l’interface.".to_string()
                             } else {
-                                "Removed from interface — physical files kept."
+                                "Items deleted from interface.".to_string()
                             });
                             cx.notify();
                         }),
@@ -6403,20 +6484,7 @@ impl SootyApp {
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.confirm_delete_id.as_deref() == Some(aid_del.as_str()) {
-                                this.push_undo();
-                                this.assets.retain(|x| x.id != aid_del);
-                                this.custom_order.retain(|id| id != &aid_del);
-                                this.selected_ids.remove(&aid_del);
-                                this.analysis_report.retain(|r| r.asset_id != aid_del);
-                                this.persist_library();
-                                this.persist_settings();
-                                this.selected_asset_id = None;
-                                this.confirm_delete_id = None;
-                                this.set_toast(if this.is_fr {
-                                    "Retiré de l’interface — fichier conservé sur le disque."
-                                } else {
-                                    "Removed from interface — physical file kept."
-                                });
+                                this.delete_asset_and_file(&aid_del);
                             } else {
                                 this.confirm_delete_id = Some(aid_del.clone());
                             }
@@ -6424,14 +6492,14 @@ impl SootyApp {
                         }))
                         .child(if is_confirm {
                             if fr {
-                                "Confirmer · conservé"
+                                "Confirmer · suppr. fichier"
                             } else {
-                                "Confirm · keep file"
+                                "Confirm · delete file"
                             }
                         } else if fr {
                             "Supprimer"
                         } else {
-                            "Remove"
+                            "Delete"
                         }),
                 ),
         );

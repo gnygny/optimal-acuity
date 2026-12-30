@@ -375,6 +375,7 @@ export default function App() {
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [displayPrefs, setDisplayPrefs] = useState<LibraryDisplayPrefs>(initialPrefs.displayPrefs);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
   const handleUpdateDisplayPrefs = useCallback((patch: Partial<LibraryDisplayPrefs>) => {
     setDisplayPrefs((prev) => sanitizeDisplayPrefs({ ...prev, ...patch }));
   }, []);
@@ -953,11 +954,73 @@ export default function App() {
     setSelectedIds((prev) => prev.filter((x) => x !== id));
     setAnalysisReport((prev) => prev.filter((entry) => entry.assetId !== id));
     if (selectedAssetId === id) setSelectedAssetId(null);
+    if (lastSelectedId === id) setLastSelectedId(null);
     notify(
       locale === 'fr'
-        ? 'Retiré de l’interface — fichier conservé sur le disque.'
-        : 'Removed from interface — physical file kept.'
+        ? 'Supprimé de la bibliothèque (la suppression disque est réservée à l’app bureau).'
+        : 'Deleted from library (disk file deletion runs in the desktop app).'
     );
+  };
+
+  const selectRangeTo = (targetId: string) => {
+    const anchorId = lastSelectedId ?? selectedAssetId;
+    const anchorIdx = anchorId ? filteredAssets.findIndex((a) => a.id === anchorId) : -1;
+    const targetIdx = filteredAssets.findIndex((a) => a.id === targetId);
+    if (anchorIdx >= 0 && targetIdx >= 0) {
+      const [lo, hi] = anchorIdx <= targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
+      const rangeIds = filteredAssets.slice(lo, hi + 1).map((a) => a.id);
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+      setSelectMode(true);
+      setSelectedAssetId(targetId);
+    } else {
+      setSelectedIds((prev) =>
+        prev.includes(targetId) ? prev.filter((x) => x !== targetId) : [...prev, targetId]
+      );
+      setSelectMode(true);
+      setLastSelectedId(targetId);
+      setSelectedAssetId(targetId);
+    }
+  };
+
+  const handleAssetClick = (assetId: string, e: React.MouseEvent) => {
+    if (e.shiftKey) {
+      setShowThemeDrawer(false);
+      selectRangeTo(assetId);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setShowThemeDrawer(false);
+      setSelectedIds((prev) => {
+        const next = prev.includes(assetId)
+          ? prev.filter((x) => x !== assetId)
+          : [...prev, assetId];
+        setSelectMode(next.length > 0);
+        return next;
+      });
+      setLastSelectedId(assetId);
+      setSelectedAssetId(assetId);
+      return;
+    }
+    if (selectMode) {
+      setSelectedIds((prev) =>
+        prev.includes(assetId) ? prev.filter((x) => x !== assetId) : [...prev, assetId]
+      );
+      setLastSelectedId(assetId);
+      return;
+    }
+    if (selectedAssetId !== assetId) setAutoPlayMedia(false);
+    setShowThemeDrawer(false);
+    setSelectedIds([]);
+    setLastSelectedId(assetId);
+    setSelectedAssetId(assetId);
+  };
+
+  const handleAssetDoubleClick = (assetId: string) => {
+    if (selectedAssetId !== assetId) setAutoPlayMedia(false);
+    setShowThemeDrawer(false);
+    setLastSelectedId(assetId);
+    setSelectedAssetId(assetId);
+    setLightboxAssetId(assetId);
   };
 
   const handleCreateFolder = (e: React.FormEvent) => {
@@ -1359,9 +1422,16 @@ export default function App() {
             aria-label={`Select ${asset.name}`}
             onClick={(e) => {
               e.stopPropagation();
-              setSelectedIds((prev) =>
-                prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
-              );
+              if (e.shiftKey) {
+                selectRangeTo(asset.id);
+              } else {
+                setSelectedIds((prev) =>
+                  prev.includes(asset.id)
+                    ? prev.filter((id) => id !== asset.id)
+                    : [...prev, asset.id]
+                );
+                setLastSelectedId(asset.id);
+              }
             }}
             className={`absolute left-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded border text-[11px] font-bold shadow-sm transition-colors ${
               isBatchSelected
@@ -1383,16 +1453,10 @@ export default function App() {
         )}
         <button
           type="button"
-          onClick={(e) => {
-            if (selectMode || e.shiftKey) {
-              setSelectedIds((prev) =>
-                prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
-              );
-              return;
-            }
-            if (selectedAssetId !== asset.id) setAutoPlayMedia(false);
-            setShowThemeDrawer(false);
-            setSelectedAssetId(asset.id);
+          onClick={(e) => handleAssetClick(asset.id, e)}
+          onDoubleClick={(e) => {
+            e.preventDefault();
+            handleAssetDoubleClick(asset.id);
           }}
           className="flex flex-1 flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
@@ -2048,7 +2112,11 @@ export default function App() {
               ref={fileInputRef}
               type="file"
               multiple
-              className="sr-only"
+              tabIndex={-1}
+              className="hidden"
+              onClick={(e) => {
+                e.currentTarget.value = '';
+              }}
               onChange={(e) => {
                 void handleImportFiles(e.target.files);
                 e.target.value = '';
@@ -2417,12 +2485,11 @@ export default function App() {
                         return (
                           <tr
                             key={a.id}
-                            onClick={() => {
-                              if (selectedAssetId !== a.id) setAutoPlayMedia(false);
-                              setShowThemeDrawer(false);
-                              setSelectedAssetId(a.id);
-                            }}
-                            className="cursor-pointer transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-900/50"
+                            onClick={(e) => handleAssetClick(a.id, e)}
+                            onDoubleClick={() => handleAssetDoubleClick(a.id)}
+                            className={`cursor-pointer transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-900/50 ${
+                              selectedIds.includes(a.id) ? 'bg-accent/10' : ''
+                            }`}
                           >
                             <td className="px-4 py-2 font-medium text-zinc-900 dark:text-zinc-100">
                               <span className="inline-flex items-center gap-2.5">

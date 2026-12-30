@@ -1080,11 +1080,11 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
         >
           {confirmDelete
             ? t.restore === 'Restaurer'
-              ? 'Confirmer · fichier conservé'
-              : 'Confirm · keep file'
+              ? 'Confirmer suppression'
+              : 'Confirm delete'
             : t.restore === 'Restaurer'
-              ? 'Supprimer de l’interface'
-              : 'Remove from app'}
+              ? 'Supprimer'
+              : 'Delete'}
         </button>
       </div>
     </aside>
