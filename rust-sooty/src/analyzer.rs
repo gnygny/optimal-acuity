@@ -114,7 +114,7 @@ fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             continue;
         }
         let seg_len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2) {
+        if matches!(marker, 0xC0..=0xC2) {
             let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
             let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
             if w > 0 && h > 0 {
