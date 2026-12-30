@@ -3063,13 +3063,16 @@ impl SootyApp {
                             }),
                     )
                     .child(rows_col)
-                    .child(div().text_size(px(9.5)).text_color(rgb(p.muted)).child(
-                        if is_seed {
-                            "CSV · 128k rows".to_string()
-                        } else {
-                            format!("{} · {row_count} rows", asset.ext.to_ascii_uppercase())
-                        },
-                    ))
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(rgb(p.muted))
+                            .child(if is_seed {
+                                "CSV · 128k rows".to_string()
+                            } else {
+                                format!("{} · {row_count} rows", asset.ext.to_ascii_uppercase())
+                            }),
+                    )
                     .into_any_element()
             }
             AssetKind::Pdf => {
@@ -3264,21 +3267,18 @@ impl SootyApp {
                                         asset.name.clone()
                                     }),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(eb_muted))
-                                    .child(if is_seed {
-                                        "Hokusai was about seventy when he began the series."
-                                            .to_string()
-                                    } else {
-                                        format!(
-                                            "{} · {}",
-                                            asset.ext.to_ascii_uppercase(),
-                                            format_size(asset.size_kb)
-                                        )
-                                    }),
-                            ),
+                            .child(div().text_size(px(10.5)).text_color(rgb(eb_muted)).child(
+                                if is_seed {
+                                    "Hokusai was about seventy when he began the series."
+                                        .to_string()
+                                } else {
+                                    format!(
+                                        "{} · {}",
+                                        asset.ext.to_ascii_uppercase(),
+                                        format_size(asset.size_kb)
+                                    )
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -3332,28 +3332,22 @@ impl SootyApp {
                                         asset.name.clone()
                                     }),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(p.muted))
-                                    .child(if is_seed {
-                                        "Identités typographiques, catalogues de musée et objets."
-                                            .to_string()
-                                    } else {
-                                        format_size(asset.size_kb)
-                                    }),
-                            ),
+                            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                                if is_seed {
+                                    "Identités typographiques, catalogues de musée et objets."
+                                        .to_string()
+                                } else {
+                                    format_size(asset.size_kb)
+                                },
+                            )),
                     )
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(p.muted))
-                            .child(if asset.source_url.is_some() {
-                                "Source URL preserved"
-                            } else {
-                                "Local archive"
-                            }),
-                    )
+                    .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                        if asset.source_url.is_some() {
+                            "Source URL preserved"
+                        } else {
+                            "Local archive"
+                        },
+                    ))
                     .into_any_element()
             }
         };
@@ -4394,7 +4388,8 @@ impl SootyApp {
                             let doomed = this.selected_ids.clone();
                             this.assets.retain(|a| !doomed.contains(&a.id));
                             this.custom_order.retain(|id| !doomed.contains(id));
-                            this.analysis_report.retain(|r| !doomed.contains(&r.asset_id));
+                            this.analysis_report
+                                .retain(|r| !doomed.contains(&r.asset_id));
                             if this
                                 .selected_asset_id
                                 .as_ref()
