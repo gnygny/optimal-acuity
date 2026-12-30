@@ -1860,7 +1860,7 @@ export default function App() {
                 if (!showThemeDrawer) setSelectedAssetId(null);
               }}
               aria-expanded={showThemeDrawer}
-              aria-label={locale === 'fr' ? 'Ouvrir les 40 thèmes et le fond plasma' : 'Open 40 themes and plasma background'}
+              aria-label={locale === 'fr' ? 'Ouvrir les 60 thèmes et le fond plasma' : 'Open 60 themes and plasma background'}
               className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 showThemeDrawer
                   ? 'border-accent bg-accent/12 text-accent'

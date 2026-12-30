@@ -33,7 +33,15 @@ interface ThemePanelProps {
   onClose?: () => void;
 }
 
-const FAMILIES: (ThemeFamily | 'all')[] = ['all', 'atelier', 'ocean', 'botanical', 'twilight', 'ember'];
+const FAMILIES: (ThemeFamily | 'all')[] = [
+  'all',
+  'atelier',
+  'ocean',
+  'botanical',
+  'twilight',
+  'ember',
+  'abstract',
+];
 const PLASMA_STYLES: { id: PlasmaStyle; fr: string; en: string }[] = [
   { id: 'aurora', fr: 'Aurore', en: 'Aurora' },
   { id: 'drift', fr: 'Dérive', en: 'Drift' },
@@ -113,8 +121,8 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({
           </div>
           <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
             {isFr
-              ? `${COLOR_THEMES.length} thèmes · 5 familles`
-              : `${COLOR_THEMES.length} themes · 5 families`}
+              ? `${COLOR_THEMES.length} thèmes · 6 familles`
+              : `${COLOR_THEMES.length} themes · 6 families`}
           </p>
         </div>
 

@@ -710,15 +710,15 @@ export const HELP_SECTIONS: HelpSection[] = [
     shortLabel: { fr: 'Thèmes & Sync', en: 'Themes & Sync' },
     title: { fr: 'Thèmes, transparence, sauvegardes & synchronisation', en: 'Themes, Transparency, Backup & Sync' },
     summary: {
-      fr: 'Personnalisez l’ambiance avec 40 thèmes, sauvegardez vos réglages, comparez l’historique d’organisation et synchronisez entre vos appareils.',
-      en: 'Tailor the look with 40 themes, save preferences, restore organizing snapshots, and sync across devices via cloud drives or NAS.',
+      fr: 'Personnalisez l’ambiance avec 60 thèmes, sauvegardez vos réglages, comparez l’historique d’organisation et synchronisez entre vos appareils.',
+      en: 'Tailor the look with 60 themes, save preferences, restore organizing snapshots, and sync across devices via cloud drives or NAS.',
     },
     features: [
       {
-        title: { fr: '40 thèmes & fond Plasma animé', en: '40 Themes & Animated Plasma' },
+        title: { fr: '60 thèmes & fond Plasma animé', en: '60 Themes & Animated Plasma' },
         description: {
-          fr: 'Choisissez parmi 5 familles de thèmes, activez les presets Plasma (Aurora, Drift, Prism), réglez l’intensité, la vitesse, la pause, la transparence et le flou vitré.',
-          en: 'Pick across 5 theme families, switch Plasma presets (Aurora, Drift, Prism), and tune intensity, speed, pause, transparency, and glass blur.',
+          fr: 'Choisissez parmi 6 familles de thèmes (dont 20 thèmes Abstraits), activez les presets Plasma (Aurora, Drift, Prism), réglez l’intensité, la vitesse, la pause, la transparence et le flou vitré.',
+          en: 'Pick across 6 theme families (including 20 Abstract themes), switch Plasma presets (Aurora, Drift, Prism), and tune intensity, speed, pause, transparency, and glass blur.',
         },
       },
       {

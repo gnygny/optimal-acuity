@@ -18,10 +18,10 @@ import {
 
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
-test('catalog contains exactly 40 unique themes with valid hex colors', () => {
-  assert.equal(COLOR_THEMES.length, 40);
+test('catalog contains exactly 60 unique themes with valid hex colors', () => {
+  assert.equal(COLOR_THEMES.length, 60);
   const ids = new Set(COLOR_THEMES.map((t) => t.id));
-  assert.equal(ids.size, 40);
+  assert.equal(ids.size, 60);
 
   for (const theme of COLOR_THEMES) {
     assert.match(theme.lightAccent, HEX_RE, `${theme.id} lightAccent`);
@@ -36,31 +36,34 @@ test('catalog contains exactly 40 unique themes with valid hex colors', () => {
   }
 });
 
-test('all 5 families contain 8 themes each', () => {
+test('all 6 families contain 8 themes each plus 20 abstract themes', () => {
   const counts = new Map<string, number>();
   for (const t of COLOR_THEMES) {
     counts.set(t.family, (counts.get(t.family) ?? 0) + 1);
   }
-  assert.equal(counts.size, 5);
-  for (const count of counts.values()) {
-    assert.equal(count, 8);
+  assert.equal(counts.size, 6);
+  for (const [family, count] of counts.entries()) {
+    assert.equal(count, family === 'abstract' ? 20 : 8, `${family} count`);
   }
 });
 
 test('getThemeById returns matching theme and falls back to pine', () => {
   assert.equal(getThemeById('indigo').name, 'Indigo');
+  assert.equal(getThemeById('chroma_veil').name, 'Chroma Veil');
   assert.equal(getThemeById('missing-id').id, DEFAULT_THEME_ID);
   assert.equal(getThemeById(undefined).id, DEFAULT_THEME_ID);
 });
 
 test('filterThemes narrows by family and localized query', () => {
-  assert.equal(filterThemes(COLOR_THEMES, 'all', '').length, 40);
+  assert.equal(filterThemes(COLOR_THEMES, 'all', '').length, 60);
   assert.equal(filterThemes(COLOR_THEMES, 'twilight', '').length, 8);
+  assert.equal(filterThemes(COLOR_THEMES, 'abstract', '').length, 20);
   const matches = filterThemes(COLOR_THEMES, 'all', 'indigo');
   assert.equal(matches.length, 1);
   assert.equal(matches[0].id, 'indigo');
   assert.equal(filterThemes(COLOR_THEMES, 'ocean', 'crépuscule').length, 0);
   assert.equal(filterThemes(COLOR_THEMES, 'all', 'braise').length, 8);
+  assert.equal(filterThemes(COLOR_THEMES, 'all', 'abstrait').length, 20);
 });
 
 test('hexToRgbTuple and contrastForeground maintain legibility', () => {

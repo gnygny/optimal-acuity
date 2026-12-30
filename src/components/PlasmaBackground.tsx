@@ -35,7 +35,7 @@ export const PlasmaBackground: React.FC<PlasmaBackgroundProps> = ({ settings }) 
         className="absolute inset-0 transition-colors duration-700"
         style={{
           background:
-            'radial-gradient(ellipse 95% 75% at 14% 8%, var(--plasma-c4) 0%, transparent 66%), radial-gradient(ellipse 85% 70% at 88% 92%, var(--plasma-c1) 0%, transparent 70%)',
+            'radial-gradient(ellipse 98% 80% at 14% 8%, var(--plasma-c4) 0%, color-mix(in oklab, var(--plasma-c4) 68%, transparent) 24%, color-mix(in oklab, var(--plasma-c4) 30%, transparent) 48%, color-mix(in oklab, var(--plasma-c4) 8%, transparent) 68%, transparent 84%), radial-gradient(ellipse 90% 76% at 88% 92%, var(--plasma-c1) 0%, color-mix(in oklab, var(--plasma-c1) 66%, transparent) 26%, color-mix(in oklab, var(--plasma-c1) 28%, transparent) 50%, color-mix(in oklab, var(--plasma-c1) 8%, transparent) 70%, transparent 86%)',
         }}
       />
 
@@ -44,9 +44,11 @@ export const PlasmaBackground: React.FC<PlasmaBackgroundProps> = ({ settings }) 
           className="plasma-prism absolute left-1/2 top-1/2 h-[150vmax] w-[150vmax] rounded-full opacity-45 will-change-transform"
           style={{
             background:
-              'conic-gradient(from 0deg, var(--plasma-c1), var(--plasma-c2), var(--plasma-c3), var(--plasma-c4), var(--plasma-c1))',
-            maskImage: 'radial-gradient(circle at center, black 0%, rgba(0,0,0,0.45) 45%, transparent 72%)',
-            WebkitMaskImage: 'radial-gradient(circle at center, black 0%, rgba(0,0,0,0.45) 45%, transparent 72%)',
+              'conic-gradient(from 0deg in oklab, var(--plasma-c1), var(--plasma-c2), var(--plasma-c3), var(--plasma-c4), var(--plasma-c1))',
+            maskImage:
+              'radial-gradient(circle at center, black 0%, rgba(0,0,0,0.72) 22%, rgba(0,0,0,0.38) 46%, rgba(0,0,0,0.12) 64%, transparent 78%)',
+            WebkitMaskImage:
+              'radial-gradient(circle at center, black 0%, rgba(0,0,0,0.72) 22%, rgba(0,0,0,0.38) 46%, rgba(0,0,0,0.12) 64%, transparent 78%)',
           }}
         />
       )}
@@ -58,8 +60,8 @@ export const PlasmaBackground: React.FC<PlasmaBackgroundProps> = ({ settings }) 
         }`}
         style={{
           background: isAurora
-            ? 'radial-gradient(ellipse 68% 48% at 45% 48%, var(--plasma-c1) 0%, color-mix(in srgb, var(--plasma-c2) 55%, transparent) 40%, transparent 74%)'
-            : 'radial-gradient(circle at 46% 48%, var(--plasma-c1) 0%, color-mix(in srgb, var(--plasma-c1) 38%, transparent) 38%, transparent 70%)',
+            ? 'radial-gradient(ellipse 72% 52% at 45% 48%, var(--plasma-c1) 0%, color-mix(in oklab, var(--plasma-c1) 72%, var(--plasma-c2)) 20%, color-mix(in oklab, var(--plasma-c2) 52%, transparent) 42%, color-mix(in oklab, var(--plasma-c2) 18%, transparent) 64%, transparent 82%)'
+            : 'radial-gradient(circle at 46% 48%, var(--plasma-c1) 0%, color-mix(in oklab, var(--plasma-c1) 68%, transparent) 22%, color-mix(in oklab, var(--plasma-c1) 34%, transparent) 44%, color-mix(in oklab, var(--plasma-c1) 10%, transparent) 64%, transparent 80%)',
         }}
       />
 
@@ -70,8 +72,8 @@ export const PlasmaBackground: React.FC<PlasmaBackgroundProps> = ({ settings }) 
         }`}
         style={{
           background: isAurora
-            ? 'radial-gradient(ellipse 65% 44% at 54% 46%, var(--plasma-c2) 0%, color-mix(in srgb, var(--plasma-c3) 50%, transparent) 42%, transparent 74%)'
-            : 'radial-gradient(circle at 52% 46%, var(--plasma-c2) 0%, color-mix(in srgb, var(--plasma-c2) 36%, transparent) 38%, transparent 70%)',
+            ? 'radial-gradient(ellipse 68% 48% at 54% 46%, var(--plasma-c2) 0%, color-mix(in oklab, var(--plasma-c2) 70%, var(--plasma-c3)) 22%, color-mix(in oklab, var(--plasma-c3) 48%, transparent) 44%, color-mix(in oklab, var(--plasma-c3) 16%, transparent) 64%, transparent 82%)'
+            : 'radial-gradient(circle at 52% 46%, var(--plasma-c2) 0%, color-mix(in oklab, var(--plasma-c2) 66%, transparent) 22%, color-mix(in oklab, var(--plasma-c2) 32%, transparent) 44%, color-mix(in oklab, var(--plasma-c2) 10%, transparent) 64%, transparent 80%)',
         }}
       />
 
@@ -82,8 +84,8 @@ export const PlasmaBackground: React.FC<PlasmaBackgroundProps> = ({ settings }) 
         }`}
         style={{
           background: isAurora
-            ? 'radial-gradient(ellipse 68% 46% at 52% 54%, var(--plasma-c3) 0%, color-mix(in srgb, var(--plasma-c1) 46%, transparent) 42%, transparent 74%)'
-            : 'radial-gradient(circle at 50% 54%, var(--plasma-c3) 0%, color-mix(in srgb, var(--plasma-c3) 34%, transparent) 40%, transparent 72%)',
+            ? 'radial-gradient(ellipse 72% 50% at 52% 54%, var(--plasma-c3) 0%, color-mix(in oklab, var(--plasma-c3) 68%, var(--plasma-c1)) 22%, color-mix(in oklab, var(--plasma-c1) 46%, transparent) 44%, color-mix(in oklab, var(--plasma-c1) 14%, transparent) 66%, transparent 82%)'
+            : 'radial-gradient(circle at 50% 54%, var(--plasma-c3) 0%, color-mix(in oklab, var(--plasma-c3) 64%, transparent) 24%, color-mix(in oklab, var(--plasma-c3) 30%, transparent) 46%, color-mix(in oklab, var(--plasma-c3) 10%, transparent) 66%, transparent 82%)',
         }}
       />
 
@@ -92,7 +94,7 @@ export const PlasmaBackground: React.FC<PlasmaBackgroundProps> = ({ settings }) 
         className="plasma-layer-d absolute -bottom-[10%] right-[2%] h-[64vh] w-[62vw] opacity-42 will-change-transform"
         style={{
           background:
-            'radial-gradient(circle at 50% 50%, var(--theme-accent) 0%, color-mix(in srgb, var(--theme-accent) 26%, transparent) 38%, transparent 70%)',
+            'radial-gradient(circle at 50% 50%, var(--theme-accent) 0%, color-mix(in oklab, var(--theme-accent) 62%, transparent) 20%, color-mix(in oklab, var(--theme-accent) 26%, transparent) 42%, color-mix(in oklab, var(--theme-accent) 8%, transparent) 62%, transparent 78%)',
         }}
       />
 

@@ -490,9 +490,9 @@ impl Palette {
             th.light_accent
         };
         let plasma_tint = if dark_mode {
-            th.plasma_dark
+            th.plasma_dark[0]
         } else {
-            th.plasma_light
+            th.plasma_light[0]
         };
         let mix_amt = if plasma_enabled {
             (intensity as f32 / 100.0) * if dark_mode { 0.22 } else { 0.16 }

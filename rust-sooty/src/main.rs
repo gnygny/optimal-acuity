@@ -15,11 +15,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Application, AssetSource, AsyncApp, Bounds, Context, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    PathBuilder, Result as GpuiResult, Rgba, SharedString, Task, TitlebarOptions, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, canvas, div, img, point,
-    prelude::*, px, rgb, rgba, size, svg,
+    AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ColorSpace, Context, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, PathBuilder, Result as GpuiResult, Rgba, SharedString, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, canvas, div, img,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, size, svg,
 };
 
 use audio_synth::NativeAudioPlayer;
@@ -484,40 +484,37 @@ impl SootyApp {
         let style = self.plasma_style;
         let phase = self.plasma_phase;
         let intensity = (self.plasma_intensity as f32 / 100.0).clamp(0.0, 1.0);
-        let primary = if dark {
+        let stops = if dark {
             th.plasma_dark
         } else {
             th.plasma_light
         };
-        let secondary = tint_hex(primary, p.accent, if dark { 0.45 } else { 0.38 });
-        let tertiary = tint_hex(
-            if dark { 0x1A2438 } else { 0xF5EFE6 },
-            p.accent,
-            if dark { 0.32 } else { 0.24 },
-        );
-        let highlight = tint_hex(
-            p.accent,
-            if dark { 0xFFFFFF } else { 0xFFFDF8 },
-            if dark { 0.18 } else { 0.42 },
-        );
+        let [c1, c2, c3, c4] = stops;
+        let accent = p.accent;
         let base_hex = if dark {
-            tint_hex(0x0B0E12, primary, 0.30 * intensity)
+            tint_hex(0x0B0E12, c4, 0.42 * intensity)
         } else {
-            tint_hex(0xF6F3EC, primary, 0.34 * intensity)
+            tint_hex(0xF6F3EC, c4, 0.46 * intensity)
         };
         let base_alpha = match self.transparency_preset {
-            TransparencyPreset::Solid => 0xEC,
-            TransparencyPreset::Frosted => 0xC8,
-            TransparencyPreset::Crystal => 0x9C,
-            TransparencyPreset::Clear => 0x6E,
+            TransparencyPreset::Solid => 0xEE,
+            TransparencyPreset::Frosted => 0xCC,
+            TransparencyPreset::Crystal => 0x9E,
+            TransparencyPreset::Clear => 0x70,
         };
         let glow_scale = intensity
             * match self.transparency_preset {
-                TransparencyPreset::Solid => 0.72,
-                TransparencyPreset::Frosted => 0.90,
+                TransparencyPreset::Solid => 0.78,
+                TransparencyPreset::Frosted => 0.94,
                 TransparencyPreset::Crystal => 1.0,
                 TransparencyPreset::Clear => 1.0,
             };
+        let wash_a = (glow_scale * if dark { 188.0 } else { 172.0 }).round() as u32;
+        let wash_b = (glow_scale * if dark { 132.0 } else { 118.0 }).round() as u32;
+        let wash_c = (glow_scale * if dark { 92.0 } else { 78.0 }).round() as u32;
+        let angle_a = (135.0 + phase.sin() * 24.0).rem_euclid(360.0);
+        let angle_b = (225.0 + (phase * 0.65).cos() * 28.0).rem_euclid(360.0);
+        let angle_c = (315.0 + (phase * 0.42).sin() * 32.0).rem_euclid(360.0);
 
         let bg_canvas = canvas(
             |_, _, _| (),
@@ -531,7 +528,7 @@ impl SootyApp {
                     col: u32,
                     alpha: u32,
                 ) {
-                    let steps = 28usize;
+                    let steps = 40usize;
                     let mut pb = PathBuilder::fill();
                     for i in 0..steps {
                         let ang = (i as f32 / steps as f32) * std::f32::consts::TAU;
@@ -554,16 +551,7 @@ impl SootyApp {
                 let w = f32::from(bounds.size.width).max(64.0);
                 let h = f32::from(bounds.size.height).max(64.0);
 
-                let mut base = PathBuilder::fill();
-                base.move_to(point(px(ox), px(oy)));
-                base.line_to(point(px(ox + w), px(oy)));
-                base.line_to(point(px(ox + w), px(oy + h)));
-                base.line_to(point(px(ox), px(oy + h)));
-                base.close();
-                if let Ok(path) = base.build() {
-                    window.paint_path(path, rgba(with_alpha(base_hex, base_alpha)));
-                }
-
+                // 28 concentric ultra-fine Gaussian-feathered rings for silky radial blooms
                 let paint_orb = |win: &mut Window,
                                  cx_f: f32,
                                  cy_f: f32,
@@ -575,14 +563,14 @@ impl SootyApp {
                     let cy_p = oy + h * cy_f;
                     let rx_p = w * rx_f;
                     let ry_p = h * ry_f;
-                    for (scale, mult) in [
-                        (1.0_f32, 0.20_f32),
-                        (0.76, 0.28),
-                        (0.54, 0.36),
-                        (0.34, 0.42),
-                    ] {
-                        let a = (peak * mult * glow_scale * 255.0).round() as u32;
-                        if a > 2 {
+                    let layers = 28usize;
+                    for i in 0..layers {
+                        let t = i as f32 / (layers - 1) as f32;
+                        let scale = 1.0 - t * 0.90;
+                        let bell = 0.25 + 1.55 * (1.0 - (1.0 - t) * (1.0 - t));
+                        let a_f = (peak * glow_scale / layers as f32) * bell * 255.0;
+                        let a = a_f.round().clamp(1.0, 56.0) as u32;
+                        if a >= 1 {
                             fill_ellipse(win, cx_p, cy_p, rx_p * scale, ry_p * scale, col, a);
                         }
                     }
@@ -593,84 +581,132 @@ impl SootyApp {
                         let d1 = phase.sin() * 0.08;
                         let d2 = (phase * 0.72 + 1.4).cos() * 0.07;
                         let d3 = (phase * 0.54 + 2.6).sin() * 0.09;
-                        paint_orb(window, 0.18 + d1, 0.22 + d2, 0.46, 0.42, primary, 0.56);
-                        paint_orb(window, 0.80 - d2, 0.30 + d3, 0.44, 0.38, secondary, 0.48);
-                        paint_orb(window, 0.52 + d3, 0.86 - d1, 0.56, 0.40, highlight, 0.42);
-                        paint_orb(window, 0.24 - d3, 0.78 + d2, 0.40, 0.34, tertiary, 0.38);
+                        paint_orb(window, 0.16 + d1, 0.20 + d2, 0.54, 0.48, c1, 0.92);
+                        paint_orb(window, 0.82 - d2, 0.28 + d3, 0.52, 0.44, c2, 0.84);
+                        paint_orb(window, 0.48 + d3, 0.86 - d1, 0.62, 0.46, c3, 0.78);
+                        paint_orb(window, 0.22 - d3, 0.76 + d2, 0.46, 0.40, c4, 0.64);
+                        paint_orb(window, 0.86 - d1, 0.82 - d2, 0.42, 0.42, accent, 0.56);
                     }
                     PlasmaStyle::Drift => {
                         let a = phase * 0.65;
                         paint_orb(
                             window,
-                            0.25 + a.cos() * 0.16,
-                            0.35 + a.sin() * 0.14,
-                            0.38,
+                            0.24 + a.cos() * 0.16,
+                            0.32 + a.sin() * 0.14,
                             0.46,
-                            primary,
                             0.52,
+                            c1,
+                            0.88,
                         );
                         paint_orb(
                             window,
                             0.74 + (a + 2.1).cos() * 0.16,
-                            0.62 + (a + 2.1).sin() * 0.14,
-                            0.42,
-                            0.42,
-                            secondary,
-                            0.46,
+                            0.64 + (a + 2.1).sin() * 0.14,
+                            0.50,
+                            0.48,
+                            c2,
+                            0.80,
                         );
                         paint_orb(
                             window,
                             0.50 + (a + 4.2).cos() * 0.14,
-                            0.22 + (a + 4.2).sin() * 0.12,
-                            0.34,
-                            0.30,
-                            highlight,
-                            0.40,
+                            0.20 + (a + 4.2).sin() * 0.12,
+                            0.42,
+                            0.38,
+                            c3,
+                            0.72,
+                        );
+                        paint_orb(
+                            window,
+                            0.78 + (a + 1.0).sin() * 0.12,
+                            0.22 + (a + 1.0).cos() * 0.12,
+                            0.36,
+                            0.36,
+                            accent,
+                            0.58,
                         );
                     }
                     PlasmaStyle::Prism => {
                         let rot = phase * 0.45;
                         let cx_m = ox + w * 0.52;
                         let cy_m = oy + h * 0.48;
-                        let radius = w.max(h) * 0.88;
+                        let radius = w.max(h) * 0.92;
                         let rays = [
-                            (0.0_f32, primary, 0.22_f32),
-                            (1.25, secondary, 0.20),
-                            (2.55, highlight, 0.18),
-                            (3.85, tertiary, 0.18),
-                            (5.05, primary, 0.16),
+                            (0.0_f32, c1, 0.34_f32),
+                            (1.25, c2, 0.30),
+                            (2.55, c3, 0.28),
+                            (3.85, c4, 0.26),
+                            (5.05, accent, 0.24),
                         ];
                         for (offset, col, peak) in rays {
-                            let a0 = rot + offset;
-                            let a1 = a0 + 0.92;
-                            let mut wedge = PathBuilder::fill();
-                            wedge.move_to(point(px(cx_m), px(cy_m)));
-                            for s in 0..=8 {
-                                let ang = a0 + (a1 - a0) * (s as f32 / 8.0);
-                                wedge.line_to(point(
-                                    px(cx_m + ang.cos() * radius),
-                                    px(cy_m + ang.sin() * radius),
-                                ));
-                            }
-                            wedge.close();
-                            let alpha = (peak * glow_scale * 255.0).round() as u32;
-                            if alpha > 2
-                                && let Ok(path) = wedge.build()
-                            {
-                                window.paint_path(path, rgba(with_alpha(col, alpha.min(0xFF))));
+                            for sub in 0..8 {
+                                let sf = sub as f32 / 7.0;
+                                let half_w = 0.72 * (1.0 - sf * 0.72);
+                                let center = rot + offset + 0.45;
+                                let a0 = center - half_w;
+                                let a1 = center + half_w;
+                                let mut wedge = PathBuilder::fill();
+                                wedge.move_to(point(px(cx_m), px(cy_m)));
+                                for s in 0..=10 {
+                                    let ang = a0 + (a1 - a0) * (s as f32 / 10.0);
+                                    wedge.line_to(point(
+                                        px(cx_m + ang.cos() * radius),
+                                        px(cy_m + ang.sin() * radius),
+                                    ));
+                                }
+                                wedge.close();
+                                let alpha = (peak * glow_scale / 8.0 * 255.0).round() as u32;
+                                if alpha >= 1
+                                    && let Ok(path) = wedge.build()
+                                {
+                                    window.paint_path(path, rgba(with_alpha(col, alpha.min(0xFF))));
+                                }
                             }
                         }
-                        paint_orb(window, 0.52, 0.48, 0.30, 0.30, highlight, 0.34);
+                        paint_orb(window, 0.52, 0.48, 0.42, 0.42, accent, 0.54);
+                        paint_orb(window, 0.26, 0.24, 0.40, 0.40, c2, 0.48);
+                        paint_orb(window, 0.78, 0.76, 0.40, 0.40, c3, 0.48);
                     }
                 }
             },
         )
         .size_full();
 
+        // Combine continuous hardware-interpolated Oklab GPU linear gradients with radial blooms
         div()
             .absolute()
             .inset_0()
             .overflow_hidden()
+            .bg(linear_gradient(
+                angle_a,
+                linear_color_stop(rgba(with_alpha(base_hex, base_alpha)), 0.0),
+                linear_color_stop(rgba(with_alpha(c4, wash_a)), 1.0),
+            )
+            .color_space(ColorSpace::Oklab))
+            .child(
+                div().absolute().inset_0().bg(linear_gradient(
+                    angle_b,
+                    linear_color_stop(rgba(with_alpha(c1, wash_a)), 0.0),
+                    linear_color_stop(rgba(with_alpha(c2, 0x00)), 1.0),
+                )
+                .color_space(ColorSpace::Oklab)),
+            )
+            .child(
+                div().absolute().inset_0().bg(linear_gradient(
+                    angle_c,
+                    linear_color_stop(rgba(with_alpha(c3, wash_b)), 0.0),
+                    linear_color_stop(rgba(with_alpha(c1, 0x00)), 1.0),
+                )
+                .color_space(ColorSpace::Oklab)),
+            )
+            .child(
+                div().absolute().inset_0().bg(linear_gradient(
+                    (angle_a + 90.0).rem_euclid(360.0),
+                    linear_color_stop(rgba(with_alpha(accent, wash_c)), 0.0),
+                    linear_color_stop(rgba(with_alpha(c2, 0x00)), 1.0),
+                )
+                .color_space(ColorSpace::Oklab)),
+            )
             .child(bg_canvas)
             .into_any_element()
     }
@@ -3911,12 +3947,12 @@ impl SootyApp {
     ) -> AnyElement {
         let fr = self.is_fr;
         let th = get_theme(self.theme_id);
-        let swatch_bg = if self.dark_mode {
+        let swatch_stops = if self.dark_mode {
             th.plasma_dark
         } else {
             th.plasma_light
         };
-        let swatch_sec = tint_hex(swatch_bg, p.accent, 0.45);
+        let [sw1, sw2, sw3, sw4] = swatch_stops;
         let swatch_acc = p.accent;
 
         let mut style_row = div().flex().flex_wrap().gap(px(4.0));
@@ -4035,47 +4071,93 @@ impl SootyApp {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(48.0))
+                    .h(px(64.0))
                     .rounded_lg()
                     .overflow_hidden()
                     .border_1()
                     .border_color(rgb(p.border))
-                    .bg(rgb(swatch_bg))
+                    .bg(linear_gradient(
+                        125.0,
+                        linear_color_stop(rgba(with_alpha(sw4, 0xFF)), 0.0),
+                        linear_color_stop(rgba(with_alpha(sw2, 0xFF)), 1.0),
+                    )
+                    .color_space(ColorSpace::Oklab))
                     .child(
-                        div()
-                            .absolute()
-                            .top(px(-14.0))
-                            .right(px(-16.0))
-                            .w(px(110.0))
-                            .h(px(76.0))
-                            .rounded_full()
-                            .bg(rgba(with_alpha(swatch_sec, 0xCC))),
+                        div().absolute().inset_0().bg(linear_gradient(
+                            42.0,
+                            linear_color_stop(rgba(with_alpha(sw1, 0xDC)), 0.0),
+                            linear_color_stop(rgba(with_alpha(sw3, 0x00)), 1.0),
+                        )
+                        .color_space(ColorSpace::Oklab)),
+                    )
+                    .child(
+                        div().absolute().inset_0().bg(linear_gradient(
+                            218.0,
+                            linear_color_stop(rgba(with_alpha(swatch_acc, 0xAA)), 0.0),
+                            linear_color_stop(rgba(with_alpha(sw4, 0x00)), 1.0),
+                        )
+                        .color_space(ColorSpace::Oklab)),
+                    )
+                    .child(
+                        div().absolute().inset_0().bg(linear_gradient(
+                            310.0,
+                            linear_color_stop(rgba(with_alpha(sw3, 0xA8)), 0.0),
+                            linear_color_stop(rgba(with_alpha(sw2, 0x00)), 1.0),
+                        )
+                        .color_space(ColorSpace::Oklab)),
+                    )
+                    .child(
+                        div().absolute().inset_0().bg(linear_gradient(
+                            0.0,
+                            linear_color_stop(rgba(0x00000072), 0.0),
+                            linear_color_stop(rgba(0x00000000), 0.72),
+                        )),
                     )
                     .child(
                         div()
                             .absolute()
                             .bottom(px(8.0))
                             .left(px(10.0))
+                            .right(px(10.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .justify_between()
                             .child(
                                 div()
-                                    .w(px(12.0))
-                                    .h(px(12.0))
-                                    .rounded_full()
-                                    .bg(rgb(swatch_acc)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .w(px(12.0))
+                                            .h(px(12.0))
+                                            .rounded_full()
+                                            .bg(rgb(swatch_acc))
+                                            .border_1()
+                                            .border_color(rgba(0xFFFFFF88)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0xFFFFFF))
+                                            .child(format!("{} · #{:06X}", th.name, swatch_acc)),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(if self.dark_mode {
-                                        0xF4F4F5
-                                    } else {
-                                        0x1C1B18
-                                    }))
-                                    .child(format!("{} · #{:06X}", th.name, swatch_acc)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .children([sw1, sw2, sw3, sw4].into_iter().map(|c| {
+                                        div()
+                                            .w(px(11.0))
+                                            .h(px(11.0))
+                                            .rounded_full()
+                                            .bg(rgb(c))
+                                            .border_1()
+                                            .border_color(rgba(0xFFFFFF80))
+                                    })),
                             ),
                     ),
             )
@@ -4315,7 +4397,7 @@ impl SootyApp {
             } else {
                 th.light_accent
             };
-            let bg = if self.dark_mode {
+            let [c1, c2, c3, c4] = if self.dark_mode {
                 th.plasma_dark
             } else {
                 th.plasma_light
@@ -4339,16 +4421,43 @@ impl SootyApp {
                         cx.notify();
                     }))
                     .child(
-                        div().relative().w_full().h(px(34.0)).bg(rgb(bg)).child(
-                            div()
-                                .absolute()
-                                .bottom(px(5.0))
-                                .left(px(6.0))
-                                .w(px(26.0))
-                                .h(px(7.0))
-                                .rounded_full()
-                                .bg(rgb(acc)),
-                        ),
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(40.0))
+                            .overflow_hidden()
+                            .bg(linear_gradient(
+                                130.0,
+                                linear_color_stop(rgba(with_alpha(c4, 0xFF)), 0.0),
+                                linear_color_stop(rgba(with_alpha(c2, 0xFF)), 1.0),
+                            )
+                            .color_space(ColorSpace::Oklab))
+                            .child(
+                                div().absolute().inset_0().bg(linear_gradient(
+                                    40.0,
+                                    linear_color_stop(rgba(with_alpha(c1, 0xD8)), 0.0),
+                                    linear_color_stop(rgba(with_alpha(c3, 0x00)), 1.0),
+                                )
+                                .color_space(ColorSpace::Oklab)),
+                            )
+                            .child(
+                                div().absolute().inset_0().bg(linear_gradient(
+                                    215.0,
+                                    linear_color_stop(rgba(with_alpha(acc, 0x99)), 0.0),
+                                    linear_color_stop(rgba(with_alpha(c4, 0x00)), 1.0),
+                                )
+                                .color_space(ColorSpace::Oklab)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(5.0))
+                                    .left(px(6.0))
+                                    .w(px(26.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(acc)),
+                            ),
                     )
                     .child(
                         div()
@@ -4389,9 +4498,9 @@ impl SootyApp {
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(p.fg))
                             .child(if fr {
-                                "40 thèmes & plasma"
+                                "60 thèmes & plasma"
                             } else {
-                                "40 themes & plasma"
+                                "60 themes & plasma"
                             }),
                     )
                     .child(
@@ -8038,8 +8147,8 @@ impl SootyApp {
                     "Les cartes non-audio/vidéo affichent la barre de couleurs proportionnelle (3 px). L’Inspecteur montre l’empilement de pastilles circulaires cliquables (filtre par couleur). Audio et vidéo affichent un tableau technique complet sans palette.",
                 ),
                 (
-                    "40 Thèmes & Coffre PQ",
-                    "Le bouton Thèmes ouvre 40 thèmes répartis en 5 familles, modes clair/sombre, réglages plasma et préréglages de transparence. Réglages → Coffre exécute l’auto-test Argon2id + X25519 + ML-KEM-1024 + AES-256-GCM + SQLCipher.",
+                    "60 Thèmes & Coffre PQ",
+                    "Le bouton Thèmes ouvre 60 thèmes répartis en 6 familles (dont 20 thèmes Abstraits), modes clair/sombre, réglages plasma lissés Oklab et préréglages de transparence. Réglages → Coffre exécute l’auto-test Argon2id + X25519 + ML-KEM-1024 + AES-256-GCM + SQLCipher.",
                 ),
             ]
         } else {
@@ -8057,8 +8166,8 @@ impl SootyApp {
                     "Non-audio/video thumbnails show a 3px proportional bottom color bar. The Inspector displays overlapping circular swatches that filter the library on click. Audio and video show full technical specifications instead of a palette.",
                 ),
                 (
-                    "40 Themes & PQ Vault",
-                    "Click Themes to pick from 40 themes across 5 families, dark/light mode, plasma style, and transparency presets. Open Settings → Vault to run the live Argon2id + X25519 + ML-KEM-1024 + AES-256-GCM + SQLCipher self-test.",
+                    "60 Themes & PQ Vault",
+                    "Click Themes to pick from 60 themes across 6 families (including 20 Abstract themes), dark/light mode, smooth Oklab plasma gradients, and transparency presets. Open Settings → Vault to run the live Argon2id + X25519 + ML-KEM-1024 + AES-256-GCM + SQLCipher self-test.",
                 ),
             ]
         };
@@ -8181,7 +8290,7 @@ impl SootyApp {
                     } else {
                         th.light_accent
                     };
-                    let bg = if self.dark_mode {
+                    let [c1, c2, c3, c4] = if self.dark_mode {
                         th.plasma_dark
                     } else {
                         th.plasma_light
@@ -8205,16 +8314,43 @@ impl SootyApp {
                                 cx.notify();
                             }))
                             .child(
-                                div().relative().w_full().h(px(26.0)).bg(rgb(bg)).child(
-                                    div()
-                                        .absolute()
-                                        .bottom(px(4.0))
-                                        .left(px(5.0))
-                                        .w(px(22.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(rgb(acc)),
-                                ),
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .h(px(34.0))
+                                    .overflow_hidden()
+                                    .bg(linear_gradient(
+                                        130.0,
+                                        linear_color_stop(rgba(with_alpha(c4, 0xFF)), 0.0),
+                                        linear_color_stop(rgba(with_alpha(c2, 0xFF)), 1.0),
+                                    )
+                                    .color_space(ColorSpace::Oklab))
+                                    .child(
+                                        div().absolute().inset_0().bg(linear_gradient(
+                                            40.0,
+                                            linear_color_stop(rgba(with_alpha(c1, 0xD8)), 0.0),
+                                            linear_color_stop(rgba(with_alpha(c3, 0x00)), 1.0),
+                                        )
+                                        .color_space(ColorSpace::Oklab)),
+                                    )
+                                    .child(
+                                        div().absolute().inset_0().bg(linear_gradient(
+                                            215.0,
+                                            linear_color_stop(rgba(with_alpha(acc, 0x99)), 0.0),
+                                            linear_color_stop(rgba(with_alpha(c4, 0x00)), 1.0),
+                                        )
+                                        .color_space(ColorSpace::Oklab)),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .bottom(px(4.0))
+                                            .left(px(5.0))
+                                            .w(px(22.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(acc)),
+                                    ),
                             )
                             .child(
                                 div()
