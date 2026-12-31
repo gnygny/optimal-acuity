@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -37,33 +37,70 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const isFr = locale === 'fr';
   const index = assets.findIndex((a) => a.id === activeAssetId);
   const asset = index >= 0 ? assets[index] : assets[0];
+  const wheelAccRef = useRef(0);
+  const lastStepAtRef = useRef(0);
+  const thumbRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const hasPrevNext = assets.length > 1;
+  const goPrev = useCallback(() => {
+    if (assets.length < 2) return;
+    const base = index >= 0 ? index : 0;
+    onSelect(assets[(base - 1 + assets.length) % assets.length].id);
+  }, [assets, index, onSelect]);
+  const goNext = useCallback(() => {
+    if (assets.length < 2) return;
+    const base = index >= 0 ? index : 0;
+    onSelect(assets[(base + 1) % assets.length].id);
+  }, [assets, index, onSelect]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowRight' && assets.length > 1) {
-        const next = assets[(index + 1) % assets.length];
-        if (next) onSelect(next.id);
-      }
-      if (e.key === 'ArrowLeft' && assets.length > 1) {
-        const prev = assets[(index - 1 + assets.length) % assets.length];
-        if (prev) onSelect(prev.id);
-      }
+      if (e.key === 'ArrowRight') goNext();
+      if (e.key === 'ArrowLeft') goPrev();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [assets, index, onClose, onSelect]);
+  }, [goNext, goPrev, onClose]);
+
+  useEffect(() => {
+    if (!asset) return;
+    const el = thumbRefs.current.get(asset.id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [asset]);
+
+  useEffect(() => {
+    const node = dialogRef.current;
+    if (!node || !hasPrevNext) return;
+    const onWheel = (e: WheelEvent) => {
+      const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (raw === 0) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastStepAtRef.current < 110) return;
+      wheelAccRef.current += raw;
+      if (Math.abs(wheelAccRef.current) >= 30) {
+        if (wheelAccRef.current > 0) goNext();
+        else goPrev();
+        wheelAccRef.current = 0;
+        lastStepAtRef.current = now;
+      }
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [goNext, goPrev, hasPrevNext]);
 
   if (!asset) return null;
 
   const isPlayable = asset.kind === 'audio' || asset.kind === 'video';
   const isPlaying = playingAssetId === asset.id;
-  const hasPrevNext = assets.length > 1;
-  const goPrev = () => onSelect(assets[(index - 1 + assets.length) % assets.length].id);
-  const goNext = () => onSelect(assets[(index + 1) % assets.length].id);
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={isFr ? `Aperçu de ${asset.name}` : `Quick preview of ${asset.name}`}
@@ -189,18 +226,22 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         )}
       </div>
 
-      {/* Bottom Filmstrip */}
+      {/* Bottom Gallery Filmstrip */}
       {hasPrevNext && (
         <div className="flex items-center justify-center gap-2 overflow-x-auto border-t border-white/10 px-4 py-3">
-          {assets.slice(0, 18).map((item) => {
+          {assets.map((item) => {
             const active = item.id === asset.id;
             return (
               <button
                 key={item.id}
+                ref={(node) => {
+                  if (node) thumbRefs.current.set(item.id, node);
+                  else thumbRefs.current.delete(item.id);
+                }}
                 type="button"
                 onClick={() => onSelect(item.id)}
                 title={item.name}
-                className={`h-11 w-14 shrink-0 overflow-hidden rounded-md border transition-all ${
+                className={`h-12 w-16 shrink-0 overflow-hidden rounded-md border transition-all ${
                   active
                     ? 'scale-105 border-accent ring-2 ring-accent/50 opacity-100'
                     : 'border-white/10 opacity-55 hover:opacity-90'

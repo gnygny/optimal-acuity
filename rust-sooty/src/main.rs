@@ -18,10 +18,10 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Application, AssetSource, AsyncApp, Bounds, ClickEvent, ColorSpace, Context,
     ExternalPaths, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Result as GpuiResult, Rgba, SharedString,
-    Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px,
-    rgb, rgba, size, svg,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Result as GpuiResult, Rgba,
+    ScrollWheelEvent, SharedString, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, canvas, div, img, linear_color_stop,
+    linear_gradient, point, prelude::*, px, rgb, rgba, size, svg,
 };
 
 use analyzer::{FileAnalysisReportItem, analyze_dropped_paths};
@@ -303,6 +303,7 @@ struct SootyApp {
     next_stack_id: u32,
     // Batch rename & modals
     modal: ModalKind,
+    lightbox_scroll_acc: f32,
     rename_mode: RenameMode,
     rename_counter: usize,
     folder_editor_idx: Option<usize>,
@@ -562,6 +563,7 @@ impl SootyApp {
             confirm_delete_id: None,
             next_stack_id: 1,
             modal: ModalKind::None,
+            lightbox_scroll_acc: 0.0,
             rename_mode: RenameMode::Number,
             rename_counter: 1,
             folder_editor_idx: None,
@@ -1484,6 +1486,33 @@ impl SootyApp {
         }
     }
 
+    fn lightbox_gallery(&self) -> Vec<LibraryAsset> {
+        let filtered = self.filtered_assets();
+        if !filtered.is_empty() {
+            return filtered;
+        }
+        self.assets.iter().filter(|a| !a.trashed).cloned().collect()
+    }
+
+    fn step_lightbox(&mut self, delta: isize) {
+        let gallery = self.lightbox_gallery();
+        if gallery.len() < 2 {
+            return;
+        }
+        let cur = self
+            .selected_asset_id
+            .as_deref()
+            .and_then(|id| gallery.iter().position(|a| a.id == id))
+            .unwrap_or(0);
+        let len = gallery.len() as isize;
+        let next = (cur as isize + delta).rem_euclid(len) as usize;
+        let next_id = gallery[next].id.clone();
+        self.selected_asset_id = Some(next_id.clone());
+        self.last_selected_id = Some(next_id);
+        self.active_palette_hex = None;
+        self.confirm_delete_id = None;
+    }
+
     fn push_undo(&mut self) {
         self.undo_snapshot = Some(self.assets.clone());
     }
@@ -1816,6 +1845,18 @@ impl SootyApp {
                     return;
                 }
                 _ => {}
+            }
+        }
+        if self.modal == ModalKind::Lightbox {
+            if key == "left" {
+                self.step_lightbox(-1);
+                cx.notify();
+                return;
+            }
+            if key == "right" {
+                self.step_lightbox(1);
+                cx.notify();
+                return;
             }
         }
         if self.modal == ModalKind::FolderEditor {
@@ -7003,88 +7044,323 @@ impl SootyApp {
         let body: AnyElement = match self.modal {
             ModalKind::None => div().into_any_element(),
             ModalKind::Lightbox => {
-                let asset = self
-                    .selected_asset_id
-                    .as_deref()
-                    .and_then(|id| self.assets.iter().find(|a| a.id == id));
-                match asset {
-                    Some(a) => {
-                        let mw = self.modal_max_width(760.0);
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w(px(mw))
-                            .gap(px(12.0))
-                            .p(px(18.0))
-                            .rounded_xl()
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .bg(self.card_bg(p))
+                let gallery = self.lightbox_gallery();
+                if gallery.is_empty() {
+                    div().into_any_element()
+                } else {
+                    let active_idx = self
+                        .selected_asset_id
+                        .as_deref()
+                        .and_then(|id| gallery.iter().position(|a| a.id == id))
+                        .unwrap_or(0);
+                    let total = gallery.len();
+                    let a = &gallery[active_idx];
+                    let has_prev_next = total > 1;
+                    let mw = self.modal_max_width(1040.0);
+                    let mh = (self.viewport_h - 64.0).clamp(480.0, 820.0);
+                    let stage_w = (mw - if has_prev_next { 128.0 } else { 44.0 }).max(240.0);
+                    let stage_h = (mh - if has_prev_next { 176.0 } else { 104.0 }).max(220.0);
+                    let is_playable = matches!(a.kind, AssetKind::Audio | AssetKind::Video);
+                    let is_audio = a.kind == AssetKind::Audio;
+                    let is_playing = if is_audio {
+                        self.audio_playing
+                    } else {
+                        self.video_playing
+                    };
+
+                    let mut meta_parts = vec![a.ext.to_ascii_uppercase(), format_size(a.size_kb)];
+                    if let (Some(w), Some(h)) = (a.width, a.height) {
+                        meta_parts.push(format!("{w}×{h}"));
+                    }
+                    if a.rating > 0 {
+                        meta_parts.push(format!("★ {}/5", a.rating));
+                    }
+                    let meta_line = meta_parts.join(" · ");
+
+                    let mut actions = div().flex().items_center().gap(px(8.0)).flex_shrink_0();
+                    if is_playable {
+                        actions = actions.child(
+                            div()
+                                .id("lbx-play")
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded_md()
+                                .bg(rgb(p.accent))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(p.accent_fg))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if is_audio {
+                                        this.toggle_audio_play(cx);
+                                    } else {
+                                        this.toggle_video_play(cx);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(if is_playing {
+                                    if fr { "Arrêter" } else { "Stop" }
+                                } else if fr {
+                                    "Lire"
+                                } else {
+                                    "Play"
+                                }),
+                        );
+                    }
+                    if a.file_path.is_some() || a.source_url.is_some() {
+                        let ext_id = a.id.clone();
+                        actions = actions.child(
+                            div()
+                                .id("lbx-open-ext")
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .bg(rgb(p.surface_alt))
+                                .text_xs()
+                                .text_color(rgb(p.fg))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_asset_external(&ext_id);
+                                    cx.notify();
+                                }))
+                                .child(if fr { "Ouvrir ↗" } else { "Open ↗" }),
+                        );
+                    }
+                    let inspect_id = a.id.clone();
+                    actions = actions
+                        .child(
+                            div()
+                                .id("lbx-inspect")
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(p.accent))
+                                .bg(rgb(p.selected_bg))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(p.fg))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.show_theme_drawer = false;
+                                    this.selected_asset_id = Some(inspect_id.clone());
+                                    this.last_selected_id = Some(inspect_id.clone());
+                                    this.modal = ModalKind::None;
+                                    cx.notify();
+                                }))
+                                .child(if fr { "Inspecter" } else { "Inspect" }),
+                        )
+                        .child(close_btn(p, cx));
+
+                    let header = div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .px(px(18.0))
+                        .py(px(12.0))
+                        .border_b_1()
+                        .border_color(rgb(p.border))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(p.fg))
+                                                .child(a.name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(p.muted))
+                                                .child(format!("{} / {}", active_idx + 1, total)),
+                                        ),
+                                )
+                                .child(div().text_xs().text_color(rgb(p.muted)).child(meta_line)),
+                        )
+                        .child(actions);
+
+                    let mut stage = div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .items_center()
+                        .justify_center()
+                        .px(px(if has_prev_next { 58.0 } else { 18.0 }))
+                        .py(px(14.0))
+                        .child(self.render_asset_preview(a, p, stage_w, stage_h, "lbx", true, cx));
+
+                    if has_prev_next {
+                        stage = stage
                             .child(
                                 div()
+                                    .id("lbx-prev")
+                                    .absolute()
+                                    .left(px(14.0))
                                     .flex()
                                     .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(p.fg))
-                                            .child(a.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .child({
-                                                let ext_id = a.id.clone();
-                                                let can_open =
-                                                    a.file_path.is_some() || a.source_url.is_some();
-                                                if can_open {
-                                                    div()
-                                                        .id("lbx-open-ext")
-                                                        .px(px(10.0))
-                                                        .py(px(5.0))
-                                                        .rounded_md()
-                                                        .border_1()
-                                                        .border_color(rgb(p.border))
-                                                        .bg(rgb(p.surface_alt))
-                                                        .text_xs()
-                                                        .text_color(rgb(p.fg))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.open_asset_external(&ext_id);
-                                                                cx.notify();
-                                                            },
-                                                        ))
-                                                        .child(if fr {
-                                                            "Ouvrir ↗"
-                                                        } else {
-                                                            "Open externally ↗"
-                                                        })
-                                                        .into_any_element()
-                                                } else {
-                                                    div().into_any_element()
-                                                }
-                                            })
-                                            .child(close_btn(p, cx)),
-                                    ),
+                                    .justify_center()
+                                    .w(px(34.0))
+                                    .h(px(34.0))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .bg(rgb(p.surface_alt))
+                                    .text_lg()
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.step_lightbox(-1);
+                                        cx.notify();
+                                    }))
+                                    .child("‹"),
                             )
-                            .child(self.render_asset_preview(
-                                a,
-                                p,
-                                (mw - 36.0).max(220.0),
-                                (self.viewport_h * 0.56).clamp(240.0, 440.0),
-                                "lbx",
-                                true,
-                                cx,
-                            ))
-                            .into_any_element()
+                            .child(
+                                div()
+                                    .id("lbx-next")
+                                    .absolute()
+                                    .right(px(14.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(34.0))
+                                    .h(px(34.0))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .bg(rgb(p.surface_alt))
+                                    .text_lg()
+                                    .text_color(rgb(p.fg))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.step_lightbox(1);
+                                        cx.notify();
+                                    }))
+                                    .child("›"),
+                            );
                     }
-                    None => div().into_any_element(),
+
+                    let mut root = div()
+                        .id("lbx-gallery")
+                        .flex()
+                        .flex_col()
+                        .w(px(mw))
+                        .h(px(mh))
+                        .rounded_xl()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .bg(self.card_bg(p))
+                        .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+                            cx.stop_propagation();
+                            let d = ev.delta.pixel_delta(window.line_height());
+                            let dy = f32::from(d.y);
+                            let dx = f32::from(d.x);
+                            let raw = if dy.abs() >= dx.abs() { dy } else { dx };
+                            this.lightbox_scroll_acc += raw;
+                            if this.lightbox_scroll_acc <= -28.0 {
+                                this.step_lightbox(1);
+                                this.lightbox_scroll_acc = 0.0;
+                                cx.notify();
+                            } else if this.lightbox_scroll_acc >= 28.0 {
+                                this.step_lightbox(-1);
+                                this.lightbox_scroll_acc = 0.0;
+                                cx.notify();
+                            }
+                        }))
+                        .child(header)
+                        .child(stage);
+
+                    if has_prev_next {
+                        let mut strip = div()
+                            .id("lbx-filmstrip")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .w_full()
+                            .overflow_x_scroll()
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .border_t_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt));
+
+                        for (idx, item) in gallery.iter().enumerate() {
+                            let is_active = idx == active_idx;
+                            let tid = item.id.clone();
+                            let thumb: AnyElement =
+                                if matches!(item.kind, AssetKind::Image | AssetKind::Raw)
+                                    && let Some(fp) = &item.file_path
+                                {
+                                    img(fp.clone())
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .into_any_element()
+                                } else if let Some(path) = item.image_path {
+                                    img(path)
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .w_full()
+                                        .h_full()
+                                        .bg(rgb(p.card_bg))
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(p.muted))
+                                        .child(item.ext.to_ascii_uppercase())
+                                        .into_any_element()
+                                };
+                            strip = strip.child(
+                                div()
+                                    .id(("lbx-thumb", idx))
+                                    .flex_shrink_0()
+                                    .w(px(72.0))
+                                    .h(px(48.0))
+                                    .rounded_md()
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(rgb(if is_active { p.accent } else { p.border }))
+                                    .opacity(if is_active { 1.0 } else { 0.58 })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.selected_asset_id = Some(tid.clone());
+                                        this.last_selected_id = Some(tid.clone());
+                                        cx.notify();
+                                    }))
+                                    .child(thumb),
+                            );
+                        }
+                        root = root.child(strip);
+                    }
+
+                    root.into_any_element()
                 }
             }
             ModalKind::Compare => {
