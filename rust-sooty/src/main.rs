@@ -304,6 +304,18 @@ struct SootyApp {
     // Batch rename & modals
     modal: ModalKind,
     lightbox_scroll_acc: f32,
+    lightbox_fullscreen: bool,
+    lightbox_w: f32,
+    lightbox_h: f32,
+    lightbox_resizing: bool,
+    qw_fullscreen: bool,
+    qw_w: f32,
+    qw_h: f32,
+    qw_scroll: f32,
+    qw_resizing: bool,
+    qw_slider_dragging: bool,
+    resize_last_x: f32,
+    resize_last_y: f32,
     rename_mode: RenameMode,
     rename_counter: usize,
     folder_editor_idx: Option<usize>,
@@ -564,6 +576,18 @@ impl SootyApp {
             next_stack_id: 1,
             modal: ModalKind::None,
             lightbox_scroll_acc: 0.0,
+            lightbox_fullscreen: false,
+            lightbox_w: 1040.0,
+            lightbox_h: 720.0,
+            lightbox_resizing: false,
+            qw_fullscreen: false,
+            qw_w: 760.0,
+            qw_h: 540.0,
+            qw_scroll: 0.0,
+            qw_resizing: false,
+            qw_slider_dragging: false,
+            resize_last_x: 0.0,
+            resize_last_y: 0.0,
             rename_mode: RenameMode::Number,
             rename_counter: 1,
             folder_editor_idx: None,
@@ -1513,6 +1537,27 @@ impl SootyApp {
         self.confirm_delete_id = None;
     }
 
+    fn qw_metrics(&self, item_count: usize) -> (f32, f32, usize, f32, f32, f32) {
+        let mw = if self.qw_fullscreen {
+            self.viewport_w
+        } else {
+            self.qw_w.clamp(420.0, (self.viewport_w - 16.0).max(420.0))
+        };
+        let mh = if self.qw_fullscreen {
+            self.viewport_h
+        } else {
+            self.qw_h.clamp(300.0, (self.viewport_h - 16.0).max(300.0))
+        };
+        let inner_w = (mw - 32.0).max(200.0);
+        let cols = ((inner_w + 8.0) / 148.0).floor().max(2.0) as usize;
+        let tile_w = ((inner_w - ((cols - 1) as f32) * 8.0) / (cols as f32)).max(100.0);
+        let rows = item_count.div_ceil(cols);
+        let total_h = (rows as f32) * 124.0;
+        let view_h = (mh - 102.0).max(120.0);
+        let max_scroll = (total_h - view_h).max(0.0);
+        (mw, mh, cols, tile_w, view_h, max_scroll)
+    }
+
     fn push_undo(&mut self) {
         self.undo_snapshot = Some(self.assets.clone());
     }
@@ -1858,6 +1903,16 @@ impl SootyApp {
                 cx.notify();
                 return;
             }
+            if key == "f" {
+                self.lightbox_fullscreen = !self.lightbox_fullscreen;
+                cx.notify();
+                return;
+            }
+        }
+        if self.modal == ModalKind::QuickWall && key == "f" {
+            self.qw_fullscreen = !self.qw_fullscreen;
+            cx.notify();
+            return;
         }
         if self.modal == ModalKind::FolderEditor {
             if key == "backspace" {
@@ -2266,12 +2321,7 @@ impl SootyApp {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(p.fg))
                                     .child("optimal acuity"),
-                            )
-                            .child(div().text_xs().text_color(rgb(p.accent)).child(if fr {
-                                "Natif Rust · GPUI"
-                            } else {
-                                "Native Rust · GPUI"
-                            })),
+                            ),
                     ),
             )
             .child(bottom_nav(
@@ -7056,10 +7106,18 @@ impl SootyApp {
                     let total = gallery.len();
                     let a = &gallery[active_idx];
                     let has_prev_next = total > 1;
-                    let mw = self.modal_max_width(1040.0);
-                    let mh = (self.viewport_h - 64.0).clamp(480.0, 820.0);
+                    let mw = if self.lightbox_fullscreen {
+                        self.viewport_w
+                    } else {
+                        self.lightbox_w.clamp(480.0, (self.viewport_w - 16.0).max(480.0))
+                    };
+                    let mh = if self.lightbox_fullscreen {
+                        self.viewport_h
+                    } else {
+                        self.lightbox_h.clamp(360.0, (self.viewport_h - 16.0).max(360.0))
+                    };
                     let stage_w = (mw - if has_prev_next { 128.0 } else { 44.0 }).max(240.0);
-                    let stage_h = (mh - if has_prev_next { 176.0 } else { 104.0 }).max(220.0);
+                    let stage_h = (mh - if has_prev_next { 176.0 } else { 104.0 }).max(200.0);
                     let is_playable = matches!(a.kind, AssetKind::Audio | AssetKind::Video);
                     let is_audio = a.kind == AssetKind::Audio;
                     let is_playing = if is_audio {
@@ -7154,6 +7212,31 @@ impl SootyApp {
                                     cx.notify();
                                 }))
                                 .child(if fr { "Inspecter" } else { "Inspect" }),
+                        )
+                        .child(
+                            div()
+                                .id("lbx-fullscreen")
+                                .px(px(9.0))
+                                .py(px(5.0))
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .bg(rgb(p.surface_alt))
+                                .text_xs()
+                                .text_color(rgb(p.fg))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.lightbox_fullscreen = !this.lightbox_fullscreen;
+                                    cx.notify();
+                                }))
+                                .child(if self.lightbox_fullscreen {
+                                    if fr { "Fenêtré" } else { "Restore" }
+                                } else if fr {
+                                    "Plein écran"
+                                } else {
+                                    "Fullscreen"
+                                }),
                         )
                         .child(close_btn(p, cx));
 
@@ -7261,13 +7344,14 @@ impl SootyApp {
 
                     let mut root = div()
                         .id("lbx-gallery")
+                        .relative()
                         .flex()
                         .flex_col()
                         .w(px(mw))
                         .h(px(mh))
-                        .rounded_xl()
+                        .rounded(px(if self.lightbox_fullscreen { 0.0 } else { 12.0 }))
                         .overflow_hidden()
-                        .border_1()
+                        .border(px(if self.lightbox_fullscreen { 0.0 } else { 1.0 }))
                         .border_color(rgb(p.border))
                         .bg(self.card_bg(p))
                         .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
@@ -7358,6 +7442,37 @@ impl SootyApp {
                             );
                         }
                         root = root.child(strip);
+                    }
+
+                    if !self.lightbox_fullscreen {
+                        root = root.child(
+                            div()
+                                .id("lbx-resize")
+                                .absolute()
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .flex()
+                                .items_end()
+                                .justify_end()
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .pr(px(3.0))
+                                .pb(px(1.0))
+                                .text_size(px(11.0))
+                                .text_color(rgb(p.muted))
+                                .cursor_nwse_resize()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.lightbox_resizing = true;
+                                        this.resize_last_x = f32::from(ev.position.x);
+                                        this.resize_last_y = f32::from(ev.position.y);
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("◢"),
+                        );
                     }
 
                     root.into_any_element()
@@ -7543,21 +7658,42 @@ impl SootyApp {
                     .into_any_element()
             }
             ModalKind::QuickWall => {
-                let mut tiles = div().flex().flex_wrap().gap(px(8.0));
-                for (i, a) in self
-                    .assets
-                    .iter()
-                    .filter(|x| !x.trashed)
-                    .take(12)
-                    .enumerate()
-                {
+                let qw_items: Vec<&LibraryAsset> =
+                    self.assets.iter().filter(|x| !x.trashed).collect();
+                let count = qw_items.len();
+                let (mw, mh, _cols, tile_w, view_h, max_scroll) = self.qw_metrics(count);
+                let scroll_y = self.qw_scroll.clamp(0.0, max_scroll);
+                let pct = if max_scroll > 0.5 {
+                    (scroll_y / max_scroll).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let track_w = (mw - 160.0).max(48.0);
+                let track_x0 = (self.viewport_w - mw) * 0.5 + 98.0;
+                let thumb_w = if max_scroll > 0.5 {
+                    (track_w * (view_h / (view_h + max_scroll))).clamp(28.0, track_w)
+                } else {
+                    track_w
+                };
+                let thumb_x = pct * (track_w - thumb_w);
+
+                let mut tiles = div()
+                    .absolute()
+                    .top(px(-scroll_y))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0));
+                for (i, a) in qw_items.iter().enumerate() {
                     let aid = a.id.clone();
                     tiles = tiles.child(
                         div()
                             .id(("qw", i))
                             .flex()
                             .flex_col()
-                            .w(px(140.0))
+                            .w(px(tile_w))
+                            .h(px(116.0))
                             .rounded_md()
                             .overflow_hidden()
                             .border_1()
@@ -7565,36 +7701,50 @@ impl SootyApp {
                             .bg(rgb(p.surface_alt))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.selected_asset_id = Some(aid.clone());
                                 this.modal = ModalKind::None;
                                 cx.notify();
                             }))
-                            .child(self.render_asset_preview(a, p, 144.0, 84.0, "qw", false, cx))
+                            .child(self.render_asset_preview(a, p, tile_w, 86.0, "qw", false, cx))
                             .child(
                                 div()
                                     .px(px(6.0))
-                                    .py(px(4.0))
+                                    .py(px(5.0))
                                     .text_size(px(10.0))
                                     .text_color(rgb(p.fg))
                                     .child(a.name.clone()),
                             ),
                     );
                 }
-                div()
+
+                let mut qw_root = div()
+                    .id("qw-window")
+                    .relative()
                     .flex()
                     .flex_col()
-                    .w(px(self.modal_max_width(650.0)))
-                    .gap(px(12.0))
-                    .p(px(18.0))
-                    .rounded_xl()
-                    .border_1()
+                    .w(px(mw))
+                    .h(px(mh))
+                    .rounded(px(if self.qw_fullscreen { 0.0 } else { 12.0 }))
+                    .overflow_hidden()
+                    .border(px(if self.qw_fullscreen { 0.0 } else { 1.0 }))
                     .border_color(rgb(p.border))
                     .bg(self.card_bg(p))
+                    .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, window, cx| {
+                        cx.stop_propagation();
+                        let dy = f32::from(ev.delta.pixel_delta(window.line_height()).y);
+                        this.qw_scroll = (this.qw_scroll - dy).clamp(0.0, max_scroll);
+                        cx.notify();
+                    }))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .px(px(16.0))
+                            .py(px(12.0))
+                            .border_b_1()
+                            .border_color(rgb(p.border))
                             .child(
                                 div()
                                     .text_base()
@@ -7606,10 +7756,141 @@ impl SootyApp {
                                         "Quick Wall (Ctrl+K)"
                                     }),
                             )
-                            .child(close_btn(p, cx)),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .id("qw-fullscreen")
+                                            .px(px(9.0))
+                                            .py(px(4.0))
+                                            .rounded_md()
+                                            .border_1()
+                                            .border_color(rgb(p.border))
+                                            .bg(rgb(p.surface_alt))
+                                            .text_xs()
+                                            .text_color(rgb(p.fg))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.qw_fullscreen = !this.qw_fullscreen;
+                                                cx.notify();
+                                            }))
+                                            .child(if self.qw_fullscreen {
+                                                if fr { "Fenêtré" } else { "Restore" }
+                                            } else if fr {
+                                                "Plein écran"
+                                            } else {
+                                                "Fullscreen"
+                                            }),
+                                    )
+                                    .child(close_btn(p, cx)),
+                            ),
                     )
-                    .child(tiles)
-                    .into_any_element()
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .mx(px(16.0))
+                            .my(px(10.0))
+                            .overflow_hidden()
+                            .child(tiles),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .px(px(16.0))
+                            .py(px(9.0))
+                            .border_t_1()
+                            .border_color(rgb(p.border))
+                            .bg(rgb(p.surface_alt))
+                            .child(
+                                div()
+                                    .w(px(72.0))
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .child(format!(
+                                        "{count} {}",
+                                        if fr { "éléments" } else { "items" }
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("qw-slider-track")
+                                    .relative()
+                                    .flex_1()
+                                    .h(px(14.0))
+                                    .rounded_full()
+                                    .bg(rgb(p.border))
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            let x = f32::from(ev.position.x);
+                                            let np = ((x - track_x0) / track_w).clamp(0.0, 1.0);
+                                            this.qw_scroll = np * max_scroll;
+                                            this.qw_slider_dragging = true;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left(px(thumb_x))
+                                            .top(px(2.0))
+                                            .w(px(thumb_w))
+                                            .h(px(10.0))
+                                            .rounded_full()
+                                            .bg(rgb(p.accent)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(36.0))
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .child(format!("{}%", (pct * 100.0).round() as u32)),
+                            ),
+                    );
+
+                if !self.qw_fullscreen {
+                    qw_root = qw_root.child(
+                        div()
+                            .id("qw-resize")
+                            .absolute()
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex()
+                            .items_end()
+                            .justify_end()
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .pr(px(3.0))
+                            .pb(px(1.0))
+                            .text_size(px(11.0))
+                            .text_color(rgb(p.muted))
+                            .cursor_nwse_resize()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.qw_resizing = true;
+                                    this.resize_last_x = f32::from(ev.position.x);
+                                    this.resize_last_y = f32::from(ev.position.y);
+                                    cx.notify();
+                                }),
+                            )
+                            .child("◢"),
+                    );
+                }
+
+                qw_root.into_any_element()
             }
             ModalKind::SaveUrl => div()
                 .flex()
@@ -10650,6 +10931,50 @@ impl Render for SootyApp {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 this.handle_key_down(event, cx);
             }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                let x = f32::from(ev.position.x);
+                let y = f32::from(ev.position.y);
+                if this.lightbox_resizing {
+                    let dx = x - this.resize_last_x;
+                    let dy = y - this.resize_last_y;
+                    this.resize_last_x = x;
+                    this.resize_last_y = y;
+                    let max_w = (this.viewport_w - 16.0).max(480.0);
+                    let max_h = (this.viewport_h - 16.0).max(360.0);
+                    this.lightbox_w = (this.lightbox_w + dx * 2.0).clamp(480.0, max_w);
+                    this.lightbox_h = (this.lightbox_h + dy * 2.0).clamp(360.0, max_h);
+                    cx.notify();
+                } else if this.qw_resizing {
+                    let dx = x - this.resize_last_x;
+                    let dy = y - this.resize_last_y;
+                    this.resize_last_x = x;
+                    this.resize_last_y = y;
+                    let max_w = (this.viewport_w - 16.0).max(420.0);
+                    let max_h = (this.viewport_h - 16.0).max(300.0);
+                    this.qw_w = (this.qw_w + dx * 2.0).clamp(420.0, max_w);
+                    this.qw_h = (this.qw_h + dy * 2.0).clamp(300.0, max_h);
+                    cx.notify();
+                } else if this.qw_slider_dragging {
+                    let count = this.assets.iter().filter(|a| !a.trashed).count();
+                    let (mw, _, _, _, _, max_scroll) = this.qw_metrics(count);
+                    let track_w = (mw - 160.0).max(48.0);
+                    let track_x0 = (this.viewport_w - mw) * 0.5 + 98.0;
+                    let np = ((x - track_x0) / track_w).clamp(0.0, 1.0);
+                    this.qw_scroll = np * max_scroll;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.lightbox_resizing || this.qw_resizing || this.qw_slider_dragging {
+                        this.lightbox_resizing = false;
+                        this.qw_resizing = false;
+                        this.qw_slider_dragging = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .drag_over::<ExternalPaths>(move |style, _paths, _window, _cx| {
                 style.border_2().border_color(rgb(drop_accent))
             })
