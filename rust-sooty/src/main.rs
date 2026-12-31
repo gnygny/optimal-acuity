@@ -2310,18 +2310,13 @@ impl SootyApp {
                             .flex_shrink_0(),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(p.fg))
-                                    .child("optimal acuity"),
-                            ),
+                        div().flex().flex_col().gap(px(1.0)).min_w_0().child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(p.fg))
+                                .child("optimal acuity"),
+                        ),
                     ),
             )
             .child(bottom_nav(
@@ -7109,12 +7104,14 @@ impl SootyApp {
                     let mw = if self.lightbox_fullscreen {
                         self.viewport_w
                     } else {
-                        self.lightbox_w.clamp(480.0, (self.viewport_w - 16.0).max(480.0))
+                        self.lightbox_w
+                            .clamp(480.0, (self.viewport_w - 16.0).max(480.0))
                     };
                     let mh = if self.lightbox_fullscreen {
                         self.viewport_h
                     } else {
-                        self.lightbox_h.clamp(360.0, (self.viewport_h - 16.0).max(360.0))
+                        self.lightbox_h
+                            .clamp(360.0, (self.viewport_h - 16.0).max(360.0))
                     };
                     let stage_w = (mw - if has_prev_next { 128.0 } else { 44.0 }).max(240.0);
                     let stage_h = (mh - if has_prev_next { 176.0 } else { 104.0 }).max(200.0);
@@ -7809,16 +7806,9 @@ impl SootyApp {
                             .border_t_1()
                             .border_color(rgb(p.border))
                             .bg(rgb(p.surface_alt))
-                            .child(
-                                div()
-                                    .w(px(72.0))
-                                    .text_xs()
-                                    .text_color(rgb(p.muted))
-                                    .child(format!(
-                                        "{count} {}",
-                                        if fr { "éléments" } else { "items" }
-                                    )),
-                            )
+                            .child(div().w(px(72.0)).text_xs().text_color(rgb(p.muted)).child(
+                                format!("{count} {}", if fr { "éléments" } else { "items" }),
+                            ))
                             .child(
                                 div()
                                     .id("qw-slider-track")
